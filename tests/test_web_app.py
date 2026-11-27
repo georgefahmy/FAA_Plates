@@ -140,3 +140,58 @@ def test_pipeline_status_and_artifacts(client: TestClient):
     a_data = resp_art.json()
     assert "duc_files" in a_data
     assert "chartdata" in a_data
+    assert "installed_editions" in a_data
+
+
+def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
+    monkeypatch.setenv("ENFORCE_ADMIN_AUTH", "true")
+    monkeypatch.setenv("ADMIN_EMAILS", "geofahm@gmail.com")
+
+    with (
+        patch("web_app._get_cached_editions", return_value=[]),
+        patch("web_app._get_cached_dynon_dbs", return_value=[]),
+    ):
+        # 1. Missing CF header -> non-admin, writes blocked with 403
+        r_init_anon = client.get("/api/init")
+        assert r_init_anon.status_code == 200
+        assert r_init_anon.json()["is_admin"] is False
+
+        r_start_anon = client.post(
+            "/api/pipeline/start",
+            json={"action": "download_only", "edition": "261126"},
+        )
+        assert r_start_anon.status_code == 403
+
+        r_nav_anon = client.post(
+            "/api/dynon-nav/download",
+            json={
+                "url": "https://dynonavionics.com/downloads/FAA_av2612_ob2607.duc",
+                "filename": "FAA_av2612_ob2607.duc",
+            },
+        )
+        assert r_nav_anon.status_code == 403
+
+        # 2. Non-admin email -> reads/artifacts still 200, writes blocked with 403
+        non_admin_hdr = {"Cf-Access-Authenticated-User-Email": "britneyfahmy@gmail.com"}
+        r_init_user = client.get("/api/init", headers=non_admin_hdr)
+        assert r_init_user.status_code == 200
+        assert r_init_user.json()["is_admin"] is False
+
+        r_art_user = client.get("/api/artifacts", headers=non_admin_hdr)
+        assert r_art_user.status_code == 200
+
+        r_start_user = client.post(
+            "/api/pipeline/start",
+            headers=non_admin_hdr,
+            json={"action": "download_only", "edition": "261126"},
+        )
+        assert r_start_user.status_code == 403
+
+        # 3. Admin email -> allowed (not 403)
+        admin_hdr = {"Cf-Access-Authenticated-User-Email": "Geofahm@gmail.com"}
+        r_init_admin = client.get("/api/init", headers=admin_hdr)
+        assert r_init_admin.status_code == 200
+        assert r_init_admin.json()["is_admin"] is True
+
+        r_pause_admin = client.post("/api/pipeline/pause", headers=admin_hdr)
+        assert r_pause_admin.status_code == 200

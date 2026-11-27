@@ -141,12 +141,37 @@ def fetch_available_dynon_databases(timeout: float = 10.0) -> List[Dict[str, Any
     return databases
 
 
+def prune_old_duc_files(dest_dir: Path | str, keep_filename: str) -> List[str]:
+    """
+    Remove superseded `FAA_av*_ob*.duc` database files from `dest_dir`, keeping
+    `keep_filename` and leaving unrelated firmware/package `.duc` files intact.
+    """
+    root = Path(dest_dir)
+    if not root.is_dir():
+        return []
+    removed: List[str] = []
+    for entry in root.iterdir():
+        if (
+            entry.is_file()
+            and entry.name != keep_filename
+            and re.match(r"^FAA_av\d+_ob\d+\.duc$", entry.name, re.IGNORECASE)
+        ):
+            try:
+                entry.unlink()
+                removed.append(entry.name)
+            except Exception:
+                pass
+    return sorted(removed)
+
+
 def download_dynon_database(
     url: str,
     dest_dir: Path | str,
     filename: Optional[str] = None,
     progress_callback: Optional[Callable[[DynonNavProgress], None]] = None,
     chunk_size: int = 512 * 1024,
+    skip_if_exists: bool = False,
+    prune_old: bool = False,
 ) -> Path:
     """
     Download a single Dynon .duc database file with live streaming progress updates.
@@ -158,6 +183,25 @@ def download_dynon_database(
     fname = filename or url.split("/")[-1]
     final_file = dest_path / fname
     temp_file = dest_path / f"{fname}.part"
+
+    if skip_if_exists and final_file.is_file() and final_file.stat().st_size > 0:
+        if prune_old:
+            prune_old_duc_files(dest_path, final_file.name)
+        sz = final_file.stat().st_size
+        if progress_callback:
+            progress_callback(
+                DynonNavProgress(
+                    filename=fname,
+                    bytes_downloaded=sz,
+                    total_bytes=sz,
+                    speed_bps=0.0,
+                    elapsed_seconds=0.0,
+                    eta_seconds=0.0,
+                    message=f"{fname} is already on server (skipped duplicate download).",
+                    is_complete=True,
+                )
+            )
+        return final_file
 
     ctx = _get_ssl_context()
     req = urllib.request.Request(
@@ -202,6 +246,9 @@ def download_dynon_database(
 
     if temp_file.exists():
         temp_file.replace(final_file)
+
+    if prune_old and final_file.is_file():
+        prune_old_duc_files(dest_path, final_file.name)
 
     return final_file
 

@@ -164,6 +164,9 @@
     <!-- VIEW 2: DYNON EXPORT & FAA UPDATER -->
     <section id="view-dynon" class="app-view">
       <div class="dynon-panel">
+        <div id="admin-readonly-banner" class="admin-readonly-banner hidden">
+          🔒 Server downloads and builds are restricted to administrators. You can still browse all plates and download existing packages below.
+        </div>
         <div class="panel-card">
           <div class="card-header">
             <h3>📥 1. FAA 28-Day Cycle Download</h3>
@@ -188,6 +191,13 @@
                 <button class="btn btn-secondary btn-sm browse-folder-btn" onclick="browseFolder('faa')">Browse...</button>
               </div>
             </div>
+          </div>
+
+          <div class="form-group" style="margin-top: 12px;">
+            <label class="checkbox-row">
+              <input type="checkbox" id="chk-force-download">
+              <span>Force re-download even if cycle / .duc file is already on server</span>
+            </label>
           </div>
 
           <div class="action-bar">

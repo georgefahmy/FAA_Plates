@@ -279,6 +279,70 @@ def extract_volume_zip(
     return len(members)
 
 
+def list_installed_editions(target_dir: Path | str) -> List[str]:
+    """
+    Scan `target_dir` for complete installed FAA d-TPP editions (`DDTPPE_<edition>/d-TPP_Metafile.xml`)
+    and return them sorted newest-first.
+    """
+    root = Path(target_dir)
+    if not root.is_dir():
+        return []
+    editions: List[str] = []
+    for child in root.iterdir():
+        if child.is_dir():
+            m = re.match(r"^DDTPPE_(\d{6})$", child.name)
+            if m and (child / "d-TPP_Metafile.xml").is_file():
+                editions.append(m.group(1))
+    return sorted(set(editions), reverse=True)
+
+
+def is_edition_downloaded(
+    target_dir: Path | str,
+    edition: str,
+    volumes: Optional[List[str]] = None,
+) -> bool:
+    """
+    Return True if all requested FAA d-TPP volume directories for `edition` exist
+    and are non-empty (and DDTPPE includes `d-TPP_Metafile.xml`).
+    """
+    root = Path(target_dir)
+    if not root.is_dir():
+        return False
+    vols = [v.upper() for v in (volumes or DEFAULT_VOLUMES)]
+    for v in vols:
+        vol_dir = root / f"DDTPP{v}_{edition}"
+        if not vol_dir.is_dir() or not any(vol_dir.iterdir()):
+            return False
+        if v == "E" and not (vol_dir / "d-TPP_Metafile.xml").is_file():
+            return False
+    return True
+
+
+def prune_old_editions(target_dir: Path | str, keep_edition: str) -> List[str]:
+    """
+    Remove superseded `DDTPP<vol>_<edition>` directories and stale `.zip`/`.part` files
+    whose edition != `keep_edition`. Returns sorted names of removed entries.
+    """
+    root = Path(target_dir)
+    if not root.is_dir():
+        return []
+    removed: List[str] = []
+    for entry in root.iterdir():
+        m_dir = re.match(r"^DDTPP[A-E]_(\d{6})$", entry.name)
+        if m_dir and entry.is_dir() and m_dir.group(1) != keep_edition:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed.append(entry.name)
+            continue
+        m_zip = re.match(r"^DDTPP[A-E]_(\d{6})\.zip(?:\.part)?$", entry.name)
+        if m_zip and entry.is_file() and m_zip.group(1) != keep_edition:
+            try:
+                entry.unlink()
+                removed.append(entry.name)
+            except Exception:
+                pass
+    return sorted(removed)
+
+
 def download_and_extract_faa_volumes(
     edition: str = DEFAULT_EDITION,
     target_dir: Path = Path("/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data"),
@@ -286,13 +350,16 @@ def download_and_extract_faa_volumes(
     delete_zips_after_extract: bool = True,
     progress_callback: Optional[Callable[[DownloadProgress], None]] = None,
     controller: Optional[PipelineController] = None,
+    skip_if_exists: bool = False,
+    prune_old: bool = False,
 ) -> Dict[str, object]:
     """
     Main orchestration routine to download and extract FAA d-TPP volumes:
-    1. Downloads DDTPPA..E zip files into target_dir
-    2. Extracts each into target_dir / f"DDTPP{v}_{edition}"
-    3. Removes temporary zips if delete_zips_after_extract is True
-    4. Identifies the primary d-TPP_Metafile.xml in DDTPPE
+    1. Optionally skips download when `edition` is already completely extracted on disk (`skip_if_exists=True`)
+    2. Downloads DDTPPA..E zip files into target_dir
+    3. Extracts each into target_dir / f"DDTPP{v}_{edition}"
+    4. Removes temporary zips if delete_zips_after_extract is True
+    5. Identifies the primary d-TPP_Metafile.xml in DDTPPE and optionally prunes older cycles (`prune_old=True`)
     """
     t_total_start = time.time()
     vols = [v.upper() for v in (volumes or DEFAULT_VOLUMES)]
@@ -303,6 +370,37 @@ def download_and_extract_faa_volumes(
 
     target_dir = Path(target_dir).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
+
+    if skip_if_exists and is_edition_downloaded(target_dir, edition, vols):
+        xml_path = target_dir / f"DDTPPE_{edition}" / "d-TPP_Metafile.xml"
+        pruned = prune_old_editions(target_dir, edition) if prune_old else []
+        if progress_callback:
+            progress_callback(
+                DownloadProgress(
+                    stage="complete",
+                    volume="ALL",
+                    volume_index=total_vols,
+                    total_volumes=total_vols,
+                    bytes_downloaded=0,
+                    total_bytes=0,
+                    speed_bps=0.0,
+                    elapsed_seconds=0.0,
+                    eta_seconds=0.0,
+                    message=f"Cycle {edition} is already on server (skipped duplicate download).",
+                )
+            )
+        return {
+            "edition": edition,
+            "target_dir": target_dir,
+            "extracted_dirs": {v_k: target_dir / f"DDTPP{v_k}_{edition}" for v_k in vols},
+            "xml_path": xml_path if xml_path.is_file() else None,
+            "total_bytes": 0,
+            "elapsed_seconds": 0.0,
+            "volumes": vols,
+            "skipped": True,
+            "pruned": pruned,
+            "success": True,
+        }
 
     for idx, vol in enumerate(vols, start=1):
         if controller and not controller.check_point():
@@ -373,6 +471,9 @@ def download_and_extract_faa_volumes(
 
     total_elapsed = time.time() - t_total_start
     xml_path = extracted_dirs.get("DDTPPE", target_dir / f"DDTPPE_{edition}") / "d-TPP_Metafile.xml"
+    pruned: List[str] = []
+    if prune_old and xml_path.is_file():
+        pruned = prune_old_editions(target_dir, edition)
 
     if progress_callback:
         progress_callback(
@@ -398,5 +499,7 @@ def download_and_extract_faa_volumes(
         "total_bytes": total_bytes,
         "elapsed_seconds": total_elapsed,
         "volumes": vols,
+        "skipped": False,
+        "pruned": pruned,
         "success": True,
     }

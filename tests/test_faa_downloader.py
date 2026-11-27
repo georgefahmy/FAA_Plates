@@ -7,15 +7,20 @@ import unittest
 import zipfile
 from pathlib import Path
 import tempfile
+from unittest.mock import patch
 
 from enhancer.faa_downloader import (
     DEFAULT_EDITION,
     DEFAULT_VOLUMES,
     DownloadProgress,
+    download_and_extract_faa_volumes,
     extract_volume_zip,
     fetch_available_editions,
     fetch_available_editions_with_metadata,
     get_volume_urls,
+    is_edition_downloaded,
+    list_installed_editions,
+    prune_old_editions,
 )
 from recreate_airmate_chartdata import find_latest_dtpp_xml
 
@@ -89,6 +94,48 @@ class TestFAADownloader(unittest.TestCase):
         self.assertIn("date_range", first)
         self.assertIn("label", first)
         self.assertEqual(len(first["edition"]), 6)
+
+    def test_dedup_skip_and_prune_old_editions(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            # Create existing complete 261126 edition and older 261029 edition + stale zip
+            for vol in DEFAULT_VOLUMES:
+                d_new = root / f"DDTPP{vol}_261126"
+                d_new.mkdir()
+                if vol == "E":
+                    (d_new / "d-TPP_Metafile.xml").write_text("<metafile cycle='2612'/>")
+                else:
+                    (d_new / "sample.pdf").write_bytes(b"%PDF-1.4")
+
+                d_old = root / f"DDTPP{vol}_261029"
+                d_old.mkdir()
+                if vol == "E":
+                    (d_old / "d-TPP_Metafile.xml").write_text("<metafile cycle='2611'/>")
+            stale_zip = root / "DDTPPA_261029.zip.part"
+            stale_zip.write_bytes(b"partial")
+
+            self.assertTrue(is_edition_downloaded(root, "261126"))
+            self.assertEqual(list_installed_editions(root), ["261126", "261029"])
+
+            # skip_if_exists=True & prune_old=True must skip download_file and remove old cycle
+            with patch("enhancer.faa_downloader.download_file") as mock_dl:
+                res = download_and_extract_faa_volumes(
+                    edition="261126",
+                    target_dir=root,
+                    skip_if_exists=True,
+                    prune_old=True,
+                )
+            mock_dl.assert_not_called()
+            self.assertTrue(res["success"])
+            self.assertTrue(res["skipped"])
+            self.assertEqual(list_installed_editions(root), ["261126"])
+            self.assertFalse(stale_zip.exists())
+
+            # Test prune_old_editions directly leaves target edition intact
+            (root / "DDTPPA_260903").mkdir()
+            removed = prune_old_editions(root, keep_edition="261126")
+            self.assertEqual(removed, ["DDTPPA_260903"])
+            self.assertTrue((root / "DDTPPE_261126" / "d-TPP_Metafile.xml").is_file())
 
 
 if __name__ == "__main__":

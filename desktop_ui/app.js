@@ -18,6 +18,10 @@ let dynonNavList = [];
 let isPipelinePaused = false;
 let isPipelineRunning = false;
 let isWebMode = false;
+let isAdminUser = true;
+let installedEditions = [];
+let installedDucNames = new Set();
+let availableEditionsList = [];
 let appBootstrapped = false;
 let pipelinePollTimer = null;
 
@@ -101,10 +105,66 @@ function updateEmptyCatalogState(isAvailable) {
   }
 }
 
+function refreshServerOptionBadges() {
+  const cycleSelect = document.getElementById("dynon-cycle-select");
+  if (cycleSelect && availableEditionsList.length > 0) {
+    const prevVal = cycleSelect.value;
+    cycleSelect.innerHTML = "";
+    availableEditionsList.forEach((ed, idx) => {
+      const opt = document.createElement("option");
+      opt.value = ed.edition;
+      const onServer = installedEditions.includes(ed.edition);
+      opt.textContent = onServer ? `${ed.label} ✓ On Server` : ed.label;
+      if (prevVal ? ed.edition === prevVal : idx === 0) opt.selected = true;
+      cycleSelect.appendChild(opt);
+    });
+    const customOpt = document.createElement("option");
+    customOpt.value = "custom";
+    customOpt.textContent = "Custom Edition Code...";
+    if (prevVal === "custom") customOpt.selected = true;
+    cycleSelect.appendChild(customOpt);
+  }
+
+  const navSelect = document.getElementById("dynon-nav-select");
+  if (navSelect && dynonNavList.length > 0) {
+    const prevNav = navSelect.value;
+    navSelect.innerHTML = "";
+    dynonNavList.forEach((db, idx) => {
+      const opt = document.createElement("option");
+      opt.value = db.url;
+      const onServer = installedDucNames.has(db.filename);
+      opt.textContent = onServer ? `${db.label} ✓ On Server` : db.label;
+      if (prevNav ? db.url === prevNav : idx === 0) opt.selected = true;
+      navSelect.appendChild(opt);
+    });
+  }
+}
+
+function applyAdminControlState() {
+  const banner = document.getElementById("admin-readonly-banner");
+  const disabled = isWebMode && !isAdminUser;
+  if (banner) {
+    banner.classList.toggle("hidden", !disabled);
+  }
+  const forceChk = document.getElementById("chk-force-download");
+  if (forceChk) forceChk.disabled = disabled;
+  if (disabled) {
+    setPipelineActionButtonsEnabled(false);
+    const btnNav = document.getElementById("btn-download-nav-only");
+    if (btnNav) btnNav.disabled = true;
+  }
+}
+
 function onAppInitialized(data) {
   if (data.mode === "web") {
     isWebMode = true;
   }
+
+  installedEditions = data.installed_editions || [];
+  installedDucNames = new Set(
+    ((data.artifacts && data.artifacts.duc_files) || []).map(d => d.name)
+  );
+  isAdminUser = data.is_admin !== false;
 
   // Update cycle badge
   const cycleBadge = document.getElementById("cycle-badge");
@@ -123,36 +183,10 @@ function onAppInitialized(data) {
   if (outInput) { outInput.value = data.output_dir || ""; outInput.title = data.output_dir || ""; }
   if (navInput) { navInput.value = data.dynon_nav_dir || ""; navInput.title = data.dynon_nav_dir || ""; }
 
-  // Populate FAA Editions dropdown
-  const cycleSelect = document.getElementById("dynon-cycle-select");
-  cycleSelect.innerHTML = "";
-  if (data.available_editions && data.available_editions.length > 0) {
-    data.available_editions.forEach((ed, idx) => {
-      const opt = document.createElement("option");
-      opt.value = ed.edition;
-      opt.textContent = ed.label;
-      if (idx === 0) opt.selected = true;
-      cycleSelect.appendChild(opt);
-    });
-  }
-  const customOpt = document.createElement("option");
-  customOpt.value = "custom";
-  customOpt.textContent = "Custom Edition Code...";
-  cycleSelect.appendChild(customOpt);
-
-  // Populate Dynon Nav (.duc) Databases dropdown
+  // Populate FAA Editions & Dynon Nav (.duc) dropdowns with server badges
+  availableEditionsList = data.available_editions || [];
   dynonNavList = data.dynon_databases || [];
-  const navSelect = document.getElementById("dynon-nav-select");
-  navSelect.innerHTML = "";
-  if (dynonNavList.length > 0) {
-    dynonNavList.forEach((db, idx) => {
-      const opt = document.createElement("option");
-      opt.value = db.url;
-      opt.textContent = db.label;
-      if (idx === 0) opt.selected = true;
-      navSelect.appendChild(opt);
-    });
-  }
+  refreshServerOptionBadges();
 
   // Set default airport & charts if available
   if (data.default_airport && data.default_charts && data.default_charts.length > 0) {
@@ -165,6 +199,7 @@ function onAppInitialized(data) {
   }
 
   if (isWebMode) {
+    applyAdminControlState();
     if (data.artifacts) {
       renderWebArtifacts(data.artifacts);
     }
@@ -810,10 +845,11 @@ async function downloadDynonNavOnly() {
 
   try {
     if (isWebMode) {
+      const force = Boolean(document.getElementById("chk-force-download")?.checked);
       const resp = await fetch("/api/dynon-nav/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: navUrl, filename }),
+        body: JSON.stringify({ url: navUrl, filename, force }),
       });
       const res = await resp.json();
       if (!resp.ok) {
@@ -969,6 +1005,7 @@ async function triggerPipeline(action) {
 
   try {
     if (isWebMode) {
+      const force = Boolean(document.getElementById("chk-force-download")?.checked);
       const resp = await fetch("/api/pipeline/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -979,6 +1016,7 @@ async function triggerPipeline(action) {
           png_mode: dynonMode,
           dpi: 200,
           delete_zips: true,
+          force,
           include_nav: includeNav,
           nav_url: navUrl,
           nav_filename: navFilename,
@@ -1032,8 +1070,12 @@ function startPipelinePolling() {
       if (!state.running) {
         stopPipelinePolling();
         if (state.artifacts) {
+          installedEditions = state.artifacts.installed_editions || installedEditions;
+          installedDucNames = new Set((state.artifacts.duc_files || []).map(d => d.name));
+          refreshServerOptionBadges();
           renderWebArtifacts(state.artifacts);
         }
+        applyAdminControlState();
         if (state.catalog && state.catalog.is_catalog_available) {
           const cycleBadge = document.getElementById("cycle-badge");
           if (cycleBadge && state.catalog.cycle) {

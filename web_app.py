@@ -23,10 +23,10 @@ import zipfile
 from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
 import pymupdf
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -44,6 +44,7 @@ from enhancer.faa_downloader import (
     DownloadProgress,
     download_and_extract_faa_volumes,
     fetch_available_editions_with_metadata,
+    list_installed_editions,
 )
 from enhancer.pipeline_controller import PipelineController
 from enhancer.plate_browser import DEFAULT_FAA_PDF_DIR, DTPPPlateBrowser
@@ -69,6 +70,40 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 MAX_UPLOAD_ITEMS = 20
 ALLOWED_UPLOAD_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 METADATA_TTL_SECONDS = 1800  # 30 minutes
+DEFAULT_ADMIN_EMAILS = "geofahm@gmail.com"
+
+
+def _get_admin_emails() -> Set[str]:
+    raw = os.environ.get("ADMIN_EMAILS", DEFAULT_ADMIN_EMAILS)
+    return {e.strip().lower() for e in raw.split(",") if e.strip()}
+
+
+def _enforce_admin_auth() -> bool:
+    return os.environ.get("ENFORCE_ADMIN_AUTH", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _get_request_email(request: Request) -> Optional[str]:
+    email = request.headers.get("cf-access-authenticated-user-email", "").strip().lower()
+    return email or None
+
+
+def _is_admin_request(request: Request) -> bool:
+    email = _get_request_email(request)
+    if email is not None:
+        return email in _get_admin_emails()
+    return not _enforce_admin_auth()
+
+
+def require_admin(request: Request) -> None:
+    if not _is_admin_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Admin privileges required to trigger server downloads or builds.",
+        )
 
 app = FastAPI(
     title="FAA Plate Enhancer",
@@ -307,6 +342,7 @@ def _list_artifacts() -> Dict[str, Any]:
     return {
         "duc_files": duc_files,
         "chartdata": chartdata_info,
+        "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR),
     }
 
 
@@ -364,6 +400,7 @@ class PipelineStartRequest(BaseModel):
     png_mode: Literal["enhanced", "standard"] = "enhanced"
     dpi: int = Field(default=200, ge=100, le=350)
     delete_zips: bool = True
+    force: bool = False
     include_nav: bool = False
     nav_url: str = ""
     nav_filename: str = ""
@@ -372,6 +409,7 @@ class PipelineStartRequest(BaseModel):
 class DynonNavDownloadRequest(BaseModel):
     url: str = Field(min_length=8, max_length=1000)
     filename: str = Field(min_length=4, max_length=255)
+    force: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -621,7 +659,7 @@ def api_health() -> Dict[str, Any]:
 
 
 @app.get("/api/init")
-async def api_init() -> Dict[str, Any]:
+async def api_init(request: Request) -> Dict[str, Any]:
     b = get_browser()
     snap = _catalog_snapshot(b)
 
@@ -653,11 +691,14 @@ async def api_init() -> Dict[str, Any]:
 
     return {
         "mode": "web",
+        "user_email": _get_request_email(request),
+        "is_admin": _is_admin_request(request),
         "is_catalog_available": snap["is_catalog_available"],
         "cycle": snap["cycle"],
         "from_edate": snap["from_edate"],
         "to_edate": snap["to_edate"],
         "total_airports": snap["total_airports"],
+        "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR),
         "xml_path": str(b.xml_path) if b.xml_path else str(latest_xml),
         "faa_dir": str(DEFAULT_FAA_PDF_DIR),
         "output_dir": str(DEFAULT_OUTPUT_DIR),
@@ -882,7 +923,7 @@ def _validate_duc_target(filename: str) -> Path:
     return target
 
 
-@app.post("/api/pipeline/start")
+@app.post("/api/pipeline/start", dependencies=[Depends(require_admin)])
 def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
     global _controller
     with _pipeline_lock:
@@ -963,9 +1004,12 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                     dest_dir=target_nav,
                     filename=nav_fname,
                     progress_callback=_nav_cb,
+                    skip_if_exists=not req.force,
+                    prune_old=True,
                 )
 
             xml_path = None
+            dl_res: Dict[str, Any] = {}
             if req.action in ("download_only", "both"):
                 if not controller.check_point():
                     _update_pipeline_state(
@@ -1011,6 +1055,8 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                     delete_zips_after_extract=req.delete_zips,
                     progress_callback=_dl_cb,
                     controller=controller,
+                    skip_if_exists=not req.force,
+                    prune_old=True,
                 )
 
                 if controller.is_stopped or dl_res.get("stopped"):
@@ -1095,14 +1141,29 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                         "airports": summary.get("total_airports", 0),
                         "time": f"{summary.get('total_time', 0):.1f}s",
                         "output_dir": str(target_out),
+                        "skipped_download": bool(dl_res.get("skipped", False)),
+                        "pruned": dl_res.get("pruned", []),
                     },
                 )
             else:
+                skipped = bool(dl_res.get("skipped", False))
+                pruned = dl_res.get("pruned", [])
+                if skipped:
+                    msg = f"Cycle {req.edition.strip()} is already on server (skipped duplicate download)."
+                elif pruned:
+                    msg = f"Download complete! Catalog indexed (pruned {len(pruned)} old folder(s))."
+                else:
+                    msg = "Download complete! Catalog indexed."
                 _update_pipeline_state(
                     running=False,
                     stage="complete",
-                    status="Download complete! Catalog indexed.",
+                    status=msg,
                     progress=1.0,
+                    summary={
+                        "edition": req.edition.strip(),
+                        "skipped": skipped,
+                        "pruned": pruned,
+                    },
                 )
         except Exception as exc:
             logger.exception("Pipeline background error")
@@ -1129,7 +1190,7 @@ def api_pipeline_status() -> Dict[str, Any]:
     return state
 
 
-@app.post("/api/pipeline/pause")
+@app.post("/api/pipeline/pause", dependencies=[Depends(require_admin)])
 def api_pipeline_pause() -> Dict[str, Any]:
     with _pipeline_lock:
         if _controller and _pipeline_state["running"]:
@@ -1140,7 +1201,7 @@ def api_pipeline_pause() -> Dict[str, Any]:
     return {"success": False, "error": "No active pipeline to pause"}
 
 
-@app.post("/api/pipeline/resume")
+@app.post("/api/pipeline/resume", dependencies=[Depends(require_admin)])
 def api_pipeline_resume() -> Dict[str, Any]:
     with _pipeline_lock:
         if _controller and _pipeline_state["running"]:
@@ -1151,7 +1212,7 @@ def api_pipeline_resume() -> Dict[str, Any]:
     return {"success": False, "error": "No active pipeline to resume"}
 
 
-@app.post("/api/pipeline/stop")
+@app.post("/api/pipeline/stop", dependencies=[Depends(require_admin)])
 def api_pipeline_stop() -> Dict[str, Any]:
     with _pipeline_lock:
         if _controller and _pipeline_state["running"]:
@@ -1162,7 +1223,7 @@ def api_pipeline_stop() -> Dict[str, Any]:
     return {"success": False, "error": "No active pipeline to stop"}
 
 
-@app.post("/api/dynon-nav/download")
+@app.post("/api/dynon-nav/download", dependencies=[Depends(require_admin)])
 def api_dynon_nav_download(req: DynonNavDownloadRequest) -> Dict[str, Any]:
     if not req.url.startswith("https://"):
         raise HTTPException(status_code=400, detail="Download URL must use https://")
@@ -1191,6 +1252,11 @@ def api_dynon_nav_download(req: DynonNavDownloadRequest) -> Dict[str, Any]:
     def _worker() -> None:
         try:
             DEFAULT_DYNON_NAV_DIR.mkdir(parents=True, exist_ok=True)
+            already_present = (
+                not req.force
+                and target_path.is_file()
+                and target_path.stat().st_size > 0
+            )
 
             def _cb(p: DynonNavProgress) -> None:
                 pct = (p.bytes_downloaded / max(1, p.total_bytes)) if p.total_bytes > 0 else 0.0
@@ -1208,13 +1274,20 @@ def api_dynon_nav_download(req: DynonNavDownloadRequest) -> Dict[str, Any]:
                 dest_dir=DEFAULT_DYNON_NAV_DIR,
                 filename=target_path.name,
                 progress_callback=_cb,
+                skip_if_exists=not req.force,
+                prune_old=True,
+            )
+            done_msg = (
+                f"{saved_file.name} is already on server (skipped duplicate download)."
+                if already_present
+                else f"Completed! Downloaded {saved_file.name}"
             )
             _update_pipeline_state(
                 running=False,
                 stage="complete",
-                status=f"Completed! Downloaded {saved_file.name}",
+                status=done_msg,
                 progress=1.0,
-                summary={"saved_file": saved_file.name},
+                summary={"saved_file": saved_file.name, "skipped": already_present},
             )
         except Exception as exc:
             logger.exception("Dynon nav download error")
