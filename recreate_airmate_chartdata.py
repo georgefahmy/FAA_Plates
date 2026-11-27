@@ -88,9 +88,11 @@ except ImportError:
 
 
 DEFAULT_FAA_DATA_DIR = Path(
-    "/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data"
+    os.environ.get("FAA_PDF_DATA_DIR", "/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data")
 )
-DEFAULT_OUTPUT_DIR = Path("/Users/GFahmy/Documents/RV-7/Software/sv_software/ChartData")
+DEFAULT_OUTPUT_DIR = Path(
+    os.environ.get("FAA_OUTPUT_DIR", "/Users/GFahmy/Documents/RV-7/Software/sv_software/ChartData")
+)
 DEFAULT_WORKERS = max(4, min(12, (os.cpu_count() or 8) - 2))
 
 
@@ -105,8 +107,8 @@ def find_latest_dtpp_xml(faa_data_dir: Path) -> Optional[Path]:
     return candidates[0]
 
 
-DEFAULT_XML_PATH = find_latest_dtpp_xml(DEFAULT_FAA_DATA_DIR) or Path(
-    "/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data/DDTPPE_261001/d-TPP_Metafile.xml"
+DEFAULT_XML_PATH = find_latest_dtpp_xml(DEFAULT_FAA_DATA_DIR) or (
+    DEFAULT_FAA_DATA_DIR / "DDTPPE_261001" / "d-TPP_Metafile.xml"
 )
 
 # Mapping of FAA d-TPP chart codes to standard chart categories

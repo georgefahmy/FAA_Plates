@@ -66,6 +66,11 @@
           <button class="btn-icon" onclick="navigatePlate(1)" title="Next Chart (Arrow Down/Right)">›</button>
         </div>
 
+        <button id="btn-upload-plate" class="btn btn-secondary btn-sm hidden" onclick="triggerUploadDialog()" title="Upload custom PDF/PNG/JPG plate">
+          📤 Upload
+        </button>
+        <input type="file" id="plate-upload-input" accept=".pdf,.png,.jpg,.jpeg" style="display:none">
+
         <div class="divider-v"></div>
 
         <!-- 4-Color Layer Toggles -->
@@ -111,6 +116,19 @@
         <div id="loading-overlay" class="loading-overlay hidden">
           <div class="spinner"></div>
           <div class="loading-text">Enhancing Approach Plate...</div>
+        </div>
+
+        <!-- Empty Catalog State (Web Mode when no FAA d-TPP cycle downloaded yet) -->
+        <div id="empty-catalog-state" class="empty-catalog-state hidden">
+          <div class="empty-catalog-card">
+            <div class="empty-catalog-icon">🗺️</div>
+            <h3>No FAA d-TPP Catalog Loaded Yet</h3>
+            <p>Download the current 28-day FAA cycle onto the server or upload/drop any approach plate (.pdf, .png, .jpg) to enhance it.</p>
+            <div class="empty-catalog-actions">
+              <button class="btn btn-primary" onclick="switchTab('dynon')">📥 Download FAA Cycle</button>
+              <button class="btn btn-secondary" onclick="triggerUploadDialog()">📤 Upload a Plate</button>
+            </div>
+          </div>
         </div>
 
         <!-- Single View Canvas Container -->
@@ -167,7 +185,7 @@
               <label>FAA Source Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-faa-dir" class="input-text" readonly>
-                <button class="btn btn-secondary btn-sm" onclick="browseFolder('faa')">Browse...</button>
+                <button class="btn btn-secondary btn-sm browse-folder-btn" onclick="browseFolder('faa')">Browse...</button>
               </div>
             </div>
           </div>
@@ -197,7 +215,7 @@
               <label>Software / Nav Target Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-nav-dir" class="input-text" readonly>
-                <button class="btn btn-secondary btn-sm" onclick="browseFolder('nav')">Browse...</button>
+                <button class="btn btn-secondary btn-sm browse-folder-btn" onclick="browseFolder('nav')">Browse...</button>
               </div>
             </div>
           </div>
@@ -236,7 +254,7 @@
               <label>Target Destination Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-out-dir" class="input-text" readonly>
-                <button class="btn btn-secondary btn-sm" onclick="browseFolder('out')">Browse...</button>
+                <button class="btn btn-secondary btn-sm browse-folder-btn" onclick="browseFolder('out')">Browse...</button>
               </div>
             </div>
 
@@ -286,6 +304,20 @@
             <button id="btn-pipeline-done" class="btn btn-secondary btn-sm hidden" onclick="dismissProgressCard()">
               ✓ Done (Dismiss)
             </button>
+          </div>
+        </div>
+
+        <!-- Web Downloadable Packages Card (Web Mode Only) -->
+        <div id="web-artifacts-card" class="panel-card hidden">
+          <div class="card-header card-header-row">
+            <div>
+              <h3>💾 Server Downloads (Dynon ChartData &amp; .duc)</h3>
+              <p class="card-desc">Download generated Dynon SkyView packages and aviation/obstacle databases from the server.</p>
+            </div>
+            <button class="btn btn-secondary btn-sm" onclick="refreshWebArtifacts()">↻ Refresh</button>
+          </div>
+          <div id="web-artifacts-content" class="artifacts-grid">
+            <div class="empty-hint">Checking server packages...</div>
           </div>
         </div>
       </div>

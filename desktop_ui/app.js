@@ -1,9 +1,11 @@
 /**
  * FAA Approach Plate 4-Color Tactical Enhancer
- * Desktop Client Logic (desktop_ui/app.js)
+ * Dual-Mode Client Logic (desktop_ui/app.js) — supports macOS PyWebView & FastAPI Web UI
  */
 
 let currentPlatePath = null;
+let currentUploadId = null;
+let currentUploadName = null;
 let currentChart = null;
 let currentChartsList = [];
 let currentPlateData = null;
@@ -15,9 +17,14 @@ let dynonMode = "enhanced";
 let dynonNavList = [];
 let isPipelinePaused = false;
 let isPipelineRunning = false;
+let isWebMode = false;
+let appBootstrapped = false;
+let pipelinePollTimer = null;
 
-// Wait for PyWebView Native Bridge
+// Wait for PyWebView Native Bridge (macOS Desktop Mode)
 window.addEventListener("pywebviewready", async () => {
+  appBootstrapped = true;
+  isWebMode = false;
   try {
     const initData = await window.pywebview.api.init_app();
     onAppInitialized(initData);
@@ -26,12 +33,86 @@ window.addEventListener("pywebviewready", async () => {
   }
 });
 
+// Fallback / Immediate Bootstrap for HTTP Web Mode
+window.addEventListener("DOMContentLoaded", () => {
+  initUploadAndDragDrop();
+  if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+    if (!window.pywebview) {
+      bootstrapWebMode();
+    }
+  } else {
+    setTimeout(() => {
+      if (!appBootstrapped && !window.pywebview) {
+        bootstrapWebMode();
+      }
+    }, 200);
+  }
+});
+
+async function bootstrapWebMode() {
+  if (appBootstrapped) return;
+  appBootstrapped = true;
+  isWebMode = true;
+
+  // Enable web-only UI controls & hide native folder picker buttons
+  document.querySelectorAll(".browse-folder-btn").forEach(btn => btn.classList.add("hidden"));
+  const uploadBtn = document.getElementById("btn-upload-plate");
+  if (uploadBtn) uploadBtn.classList.remove("hidden");
+  const artifactsCard = document.getElementById("web-artifacts-card");
+  if (artifactsCard) artifactsCard.classList.remove("hidden");
+
+  try {
+    const resp = await fetch("/api/init");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const initData = await resp.json();
+    onAppInitialized(initData);
+  } catch (err) {
+    console.error("Failed to initialize Web API:", err);
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(b / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function updateEmptyCatalogState(isAvailable) {
+  const emptyEl = document.getElementById("empty-catalog-state");
+  const singleContainer = document.getElementById("single-canvas-container");
+  if (!emptyEl) return;
+
+  if (!isAvailable && !currentPlatePath && !currentUploadId) {
+    emptyEl.classList.remove("hidden");
+    if (singleContainer) singleContainer.classList.add("hidden");
+  } else {
+    emptyEl.classList.add("hidden");
+  }
+}
+
 function onAppInitialized(data) {
+  if (data.mode === "web") {
+    isWebMode = true;
+  }
+
   // Update cycle badge
   const cycleBadge = document.getElementById("cycle-badge");
   if (data.cycle) {
     cycleBadge.textContent = `Cycle ${data.cycle}`;
     cycleBadge.title = `Valid: ${data.from_edate} to ${data.to_edate}`;
+  } else {
+    cycleBadge.textContent = "No Cycle";
   }
 
   // Set default directory paths in Dynon tab
@@ -74,10 +155,23 @@ function onAppInitialized(data) {
   }
 
   // Set default airport & charts if available
-  if (data.default_airport && data.default_charts) {
+  if (data.default_airport && data.default_charts && data.default_charts.length > 0) {
     document.getElementById("airport-search-input").value = data.default_airport.ident;
     setViewMode("original");
     populatePlateSelect(data.default_charts);
+    updateEmptyCatalogState(true);
+  } else {
+    updateEmptyCatalogState(Boolean(data.is_catalog_available));
+  }
+
+  if (isWebMode) {
+    if (data.artifacts) {
+      renderWebArtifacts(data.artifacts);
+    }
+    if (data.pipeline && data.pipeline.running) {
+      showRunningProgressCard(data.pipeline);
+      startPipelinePolling();
+    }
   }
 }
 
@@ -113,7 +207,13 @@ searchInput.addEventListener("input", (e) => {
 
   searchDebounceTimer = setTimeout(async () => {
     try {
-      const matches = await window.pywebview.api.search_airports(q);
+      let matches = [];
+      if (isWebMode) {
+        const resp = await fetch(`/api/airports?q=${encodeURIComponent(q)}&limit=15`);
+        if (resp.ok) matches = await resp.json();
+      } else {
+        matches = await window.pywebview.api.search_airports(q);
+      }
       renderSearchResults(matches);
     } catch (err) {
       console.error("Airport search failed:", err);
@@ -132,8 +232,8 @@ function renderSearchResults(airports) {
     const item = document.createElement("div");
     item.className = "ac-item";
     item.innerHTML = `
-      <span class="ac-item-ident">${a.ident}</span>
-      <span class="ac-item-name">${a.city}, ${a.state} (${a.iac_count} IAPs)</span>
+      <span class="ac-item-ident">${escapeHtml(a.ident)}</span>
+      <span class="ac-item-name">${escapeHtml(a.city)}, ${escapeHtml(a.state)} (${a.iac_count} IAPs)</span>
     `;
     item.onclick = () => selectAirport(a);
     resultsDropdown.appendChild(item);
@@ -151,10 +251,18 @@ document.addEventListener("click", (e) => {
 async function selectAirport(airport) {
   searchInput.value = airport.ident;
   resultsDropdown.classList.add("hidden");
+  currentUploadId = null;
+  currentUploadName = null;
   setViewMode("original");
 
   try {
-    const charts = await window.pywebview.api.get_airport_charts(airport.id);
+    let charts = [];
+    if (isWebMode) {
+      const resp = await fetch(`/api/airports/${encodeURIComponent(airport.id)}/charts`);
+      if (resp.ok) charts = await resp.json();
+    } else {
+      charts = await window.pywebview.api.get_airport_charts(airport.id);
+    }
     populatePlateSelect(charts);
   } catch (err) {
     console.error("Failed to load charts:", err);
@@ -165,6 +273,8 @@ function populatePlateSelect(charts) {
   const plateSelect = document.getElementById("plate-select");
   plateSelect.innerHTML = "";
   currentChartsList = charts || [];
+  currentUploadId = null;
+  currentUploadName = null;
 
   if (!charts || charts.length === 0) {
     const opt = document.createElement("option");
@@ -172,6 +282,7 @@ function populatePlateSelect(charts) {
     plateSelect.appendChild(opt);
     currentPlatePath = null;
     currentChart = null;
+    updateEmptyCatalogState(false);
     return;
   }
 
@@ -210,6 +321,8 @@ function populatePlateSelect(charts) {
   currentChart = defaultChart;
 
   plateSelect.onchange = () => {
+    currentUploadId = null;
+    currentUploadName = null;
     currentPlatePath = plateSelect.value;
     currentChart = currentChartsList.find(c => c.pdf_path === currentPlatePath) || null;
     renderCurrentPlate();
@@ -237,6 +350,8 @@ function navigatePlate(delta) {
 
   const nextOpt = validOptions[nextIndex];
   if (nextOpt && nextOpt.value !== currentPlatePath) {
+    currentUploadId = null;
+    currentUploadName = null;
     plateSelect.value = nextOpt.value;
     currentPlatePath = nextOpt.value;
     currentChart = currentChartsList.find(c => c.pdf_path === currentPlatePath) || null;
@@ -312,8 +427,9 @@ function updateLayerControlState() {
 }
 
 async function renderCurrentPlate(forcedMode) {
-  if (!currentPlatePath) return;
+  if (!currentPlatePath && !currentUploadId) return;
 
+  updateEmptyCatalogState(true);
   const mode = forcedMode || currentViewMode;
 
   const overlay = document.getElementById("loading-overlay");
@@ -329,15 +445,37 @@ async function renderCurrentPlate(forcedMode) {
   const chartCode = currentChart ? currentChart.chart_code : null;
 
   try {
-    const result = await window.pywebview.api.render_plate(
-      currentPlatePath,
-      colors,
-      ["A", "B"],
-      ["LPV", "LNAV/VNAV"],
-      1.0,
-      chartCode,
-      mode
-    );
+    let result;
+    if (isWebMode) {
+      const resp = await fetch("/api/render", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pdf_path: currentUploadId ? null : currentPlatePath,
+          upload_id: currentUploadId,
+          colors,
+          categories: ["A", "B"],
+          approaches: ["LPV", "LNAV/VNAV"],
+          opacity: 1.0,
+          chart_code: chartCode,
+          view_mode: mode,
+        }),
+      });
+      result = await resp.json();
+      if (!resp.ok) {
+        result = { success: false, error: result.detail || `HTTP ${resp.status}` };
+      }
+    } else {
+      result = await window.pywebview.api.render_plate(
+        currentPlatePath,
+        colors,
+        ["A", "B"],
+        ["LPV", "LNAV/VNAV"],
+        1.0,
+        chartCode,
+        mode
+      );
+    }
 
     if (result.success) {
       currentPlateData = result;
@@ -447,10 +585,55 @@ function formatMarkdown(md) {
 
 // Export Current Plate
 async function exportCurrentPlate(format) {
-  if (!currentPlatePath) return;
+  if (!currentPlatePath && !currentUploadId) return;
   const colors = getEnabledColors();
   const chartCode = currentChart ? currentChart.chart_code : null;
+  const btn = document.getElementById(format === "png" ? "btn-save-png" : "btn-save-pdf");
+  const origText = btn ? btn.innerHTML : "";
+
   try {
+    if (isWebMode) {
+      if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = "⏳ Exporting...";
+      }
+      const resp = await fetch("/api/export", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pdf_path: currentUploadId ? null : currentPlatePath,
+          upload_id: currentUploadId,
+          format_type: format,
+          colors,
+          categories: ["A", "B"],
+          approaches: ["LPV", "LNAV/VNAV"],
+          opacity: 1.0,
+          chart_code: chartCode,
+        }),
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || `Export failed (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const cd = resp.headers.get("Content-Disposition") || "";
+      const match = cd.match(/filename="([^"]+)"/);
+      const dlName = match ? match[1] : `enhanced_plate.${format}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = dlName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      if (btn) {
+        btn.innerHTML = "✅ Saved";
+        setTimeout(() => { btn.innerHTML = origText; }, 2000);
+      }
+      return;
+    }
+
     const res = await window.pywebview.api.save_plate_file(
       currentPlatePath,
       format,
@@ -460,16 +643,97 @@ async function exportCurrentPlate(format) {
       1.0,
       chartCode
     );
-    if (res.success) {
-      const btn = document.getElementById(format === "png" ? "btn-save-png" : "btn-save-pdf");
-      if (btn) {
-        const origText = btn.innerHTML;
-        btn.innerHTML = "✅ Saved";
-        setTimeout(() => { btn.innerHTML = origText; }, 2000);
-      }
+    if (res.success && btn) {
+      btn.innerHTML = "✅ Saved";
+      setTimeout(() => { btn.innerHTML = origText; }, 2000);
     }
   } catch (err) {
     console.error("Export failed:", err);
+    if (btn) btn.innerHTML = origText;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ==========================================================================
+// Web Mode Custom Plate Upload (File Picker + Drag & Drop)
+// ==========================================================================
+function triggerUploadDialog() {
+  const input = document.getElementById("plate-upload-input");
+  if (input) {
+    input.value = "";
+    input.click();
+  }
+}
+
+function initUploadAndDragDrop() {
+  const input = document.getElementById("plate-upload-input");
+  if (input) {
+    input.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) uploadCustomPlate(file);
+    });
+  }
+
+  const viewport = document.getElementById("chart-viewport");
+  if (viewport) {
+    viewport.addEventListener("dragover", (e) => {
+      if (!isWebMode) return;
+      e.preventDefault();
+      viewport.classList.add("drag-over");
+    });
+    viewport.addEventListener("dragleave", () => {
+      viewport.classList.remove("drag-over");
+    });
+    viewport.addEventListener("drop", (e) => {
+      if (!isWebMode) return;
+      e.preventDefault();
+      viewport.classList.remove("drag-over");
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) uploadCustomPlate(file);
+    });
+  }
+}
+
+async function uploadCustomPlate(file) {
+  if (!isWebMode) return;
+  const overlay = document.getElementById("loading-overlay");
+  const loadingText = overlay ? overlay.querySelector(".loading-text") : null;
+  if (loadingText) loadingText.textContent = `Enhancing ${file.name}...`;
+  if (overlay) overlay.classList.remove("hidden");
+
+  const form = new FormData();
+  form.append("file", file);
+  form.append("view_mode", "enhanced");
+  form.append("colors", getEnabledColors().join(","));
+
+  try {
+    const resp = await fetch("/api/upload", { method: "POST", body: form });
+    const result = await resp.json();
+    if (!resp.ok || !result.success) {
+      throw new Error(result.detail || result.error || `Upload failed (${resp.status})`);
+    }
+    currentPlatePath = null;
+    currentUploadId = result.upload_id;
+    currentUploadName = result.filename;
+    currentChart = { chart_code: "IAP", chart_name: result.filename, is_approach: true };
+    currentPlateData = result;
+    currentViewMode = "enhanced";
+    document.querySelectorAll(".segmented-control .seg-btn").forEach(btn => {
+      btn.classList.toggle("active", btn.id === "view-mode-enhanced");
+    });
+    updateEmptyCatalogState(true);
+    updateImageView();
+    updateLayerControlState();
+    const briefingContent = document.getElementById("briefing-content");
+    if (briefingContent && result.briefing) {
+      briefingContent.innerHTML = formatMarkdown(result.briefing);
+    }
+  } catch (err) {
+    console.error("Plate upload failed:", err);
+    alert(`Upload failed: ${err.message || err}`);
+  } finally {
+    if (overlay) overlay.classList.add("hidden");
   }
 }
 
@@ -545,6 +809,21 @@ async function downloadDynonNavOnly() {
   if (dismissBtn) dismissBtn.classList.add("hidden");
 
   try {
+    if (isWebMode) {
+      const resp = await fetch("/api/dynon-nav/download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: navUrl, filename }),
+      });
+      const res = await resp.json();
+      if (!resp.ok) {
+        throw new Error(res.detail || `HTTP ${resp.status}`);
+      }
+      isPipelineRunning = true;
+      startPipelinePolling();
+      return;
+    }
+
     const res = await window.pywebview.api.download_dynon_nav_database(navUrl, navDir, filename);
     if (res && res.success) {
       progressCard.classList.add("completed");
@@ -555,9 +834,9 @@ async function downloadDynonNavOnly() {
       document.getElementById("m-stage").textContent = "COMPLETE";
       if (doneBtn) doneBtn.classList.remove("hidden");
       if (dismissBtn) dismissBtn.classList.remove("hidden");
-    } else {
+    } else if (res) {
       progressCard.classList.add("error");
-      document.getElementById("prog-status").textContent = `Error: ${res ? res.error : "Download failed"}`;
+      document.getElementById("prog-status").textContent = `Error: ${res.error || "Download failed"}`;
       document.getElementById("prog-status").style.color = "#f53232";
       document.getElementById("prog-eta").textContent = "Failed";
       if (doneBtn) doneBtn.classList.remove("hidden");
@@ -566,7 +845,7 @@ async function downloadDynonNavOnly() {
   } catch (err) {
     console.error("Nav download failed:", err);
     progressCard.classList.add("error");
-    document.getElementById("prog-status").textContent = `Download failed: ${err}`;
+    document.getElementById("prog-status").textContent = `Download failed: ${err.message || err}`;
     document.getElementById("prog-status").style.color = "#f53232";
     if (doneBtn) doneBtn.classList.remove("hidden");
     if (dismissBtn) dismissBtn.classList.remove("hidden");
@@ -594,7 +873,9 @@ async function togglePausePipeline() {
   const pauseBtn = document.getElementById("btn-pipeline-pause");
   if (!isPipelinePaused) {
     try {
-      const res = await window.pywebview.api.pause_pipeline();
+      const res = isWebMode
+        ? await (await fetch("/api/pipeline/pause", { method: "POST" })).json()
+        : await window.pywebview.api.pause_pipeline();
       if (res.success) {
         isPipelinePaused = true;
         if (pauseBtn) pauseBtn.textContent = "▶️ Resume";
@@ -605,7 +886,9 @@ async function togglePausePipeline() {
     }
   } else {
     try {
-      const res = await window.pywebview.api.resume_pipeline();
+      const res = isWebMode
+        ? await (await fetch("/api/pipeline/resume", { method: "POST" })).json()
+        : await window.pywebview.api.resume_pipeline();
       if (res.success) {
         isPipelinePaused = false;
         if (pauseBtn) pauseBtn.textContent = "⏸️ Pause";
@@ -622,10 +905,47 @@ async function stopPipeline() {
   if (stopBtn) stopBtn.disabled = true;
   document.getElementById("prog-status").textContent = "🛑 [STOPPING] Cancelling pipeline...";
   try {
-    await window.pywebview.api.stop_pipeline();
+    if (isWebMode) {
+      await fetch("/api/pipeline/stop", { method: "POST" });
+    } else {
+      await window.pywebview.api.stop_pipeline();
+    }
   } catch (err) {
     console.error("Stop failed:", err);
   }
+}
+
+function showRunningProgressCard(initialState) {
+  const progressCard = document.getElementById("progress-card");
+  progressCard.classList.remove("hidden", "completed", "stopped", "error");
+  document.getElementById("prog-status").textContent = (initialState && initialState.status) || "Starting pipeline...";
+  document.getElementById("prog-status").style.color = "#00d7f5";
+  document.getElementById("prog-fill").style.width = `${Math.round(((initialState && initialState.progress) || 0) * 100)}%`;
+  document.getElementById("prog-eta").textContent = (initialState && initialState.eta) ? `ETA: ${initialState.eta}` : "ETA: --";
+  document.getElementById("m-stage").textContent = ((initialState && initialState.stage) || "STARTING").toUpperCase();
+  document.getElementById("m-speed").textContent = (initialState && initialState.speed) || "--";
+  document.getElementById("m-vol").textContent = (initialState && initialState.volume) || "--";
+
+  isPipelineRunning = true;
+  isPipelinePaused = Boolean(initialState && initialState.is_paused);
+  setPipelineActionButtonsEnabled(false);
+
+  const pauseBtn = document.getElementById("btn-pipeline-pause");
+  const stopBtn = document.getElementById("btn-pipeline-stop");
+  const doneBtn = document.getElementById("btn-pipeline-done");
+  const dismissBtn = document.getElementById("btn-prog-dismiss");
+
+  if (pauseBtn) {
+    pauseBtn.style.display = "inline-flex";
+    pauseBtn.textContent = isPipelinePaused ? "▶️ Resume" : "⏸️ Pause";
+    pauseBtn.disabled = false;
+  }
+  if (stopBtn) {
+    stopBtn.style.display = "inline-flex";
+    stopBtn.disabled = false;
+  }
+  if (doneBtn) doneBtn.classList.add("hidden");
+  if (dismissBtn) dismissBtn.classList.add("hidden");
 }
 
 async function triggerPipeline(action) {
@@ -645,38 +965,33 @@ async function triggerPipeline(action) {
   const navFilename = matchedNav ? matchedNav.filename : (navUrl ? navUrl.split("/").pop() : "");
   const navDir = document.getElementById("path-nav-dir").value;
 
-  const progressCard = document.getElementById("progress-card");
-  progressCard.classList.remove("hidden", "completed", "stopped", "error");
-  document.getElementById("prog-status").textContent = "Starting pipeline...";
-  document.getElementById("prog-status").style.color = "#00d7f5";
-  document.getElementById("prog-fill").style.width = "0%";
-  document.getElementById("prog-eta").textContent = "ETA: --";
-  document.getElementById("m-stage").textContent = "STARTING";
-  document.getElementById("m-speed").textContent = "--";
-  document.getElementById("m-vol").textContent = "--";
-
-  isPipelineRunning = true;
-  isPipelinePaused = false;
-  setPipelineActionButtonsEnabled(false);
-
-  const pauseBtn = document.getElementById("btn-pipeline-pause");
-  const stopBtn = document.getElementById("btn-pipeline-stop");
-  const doneBtn = document.getElementById("btn-pipeline-done");
-  const dismissBtn = document.getElementById("btn-prog-dismiss");
-
-  if (pauseBtn) {
-    pauseBtn.style.display = "inline-flex";
-    pauseBtn.textContent = "⏸️ Pause";
-    pauseBtn.disabled = false;
-  }
-  if (stopBtn) {
-    stopBtn.style.display = "inline-flex";
-    stopBtn.disabled = false;
-  }
-  if (doneBtn) doneBtn.classList.add("hidden");
-  if (dismissBtn) dismissBtn.classList.add("hidden");
+  showRunningProgressCard({ status: "Starting pipeline...", progress: 0, stage: "STARTING" });
 
   try {
+    if (isWebMode) {
+      const resp = await fetch("/api/pipeline/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          edition,
+          format_type: dynonFormat,
+          png_mode: dynonMode,
+          dpi: 200,
+          delete_zips: true,
+          include_nav: includeNav,
+          nav_url: navUrl,
+          nav_filename: navFilename,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.detail || `HTTP ${resp.status}`);
+      }
+      startPipelinePolling();
+      return;
+    }
+
     await window.pywebview.api.run_pipeline(
       action,
       edition,
@@ -694,9 +1009,112 @@ async function triggerPipeline(action) {
     );
   } catch (err) {
     console.error("Pipeline trigger error:", err);
-    setPipelineActionButtonsEnabled(true);
-    isPipelineRunning = false;
+    window.__onPipelineProgress({ stage: "error", error: err.message || String(err) });
   }
+}
+
+function stopPipelinePolling() {
+  if (pipelinePollTimer !== null) {
+    clearInterval(pipelinePollTimer);
+    pipelinePollTimer = null;
+  }
+}
+
+function startPipelinePolling() {
+  stopPipelinePolling();
+  const pollOnce = async () => {
+    try {
+      const resp = await fetch("/api/pipeline/status");
+      if (!resp.ok) return;
+      const state = await resp.json();
+      window.__onPipelineProgress(state);
+
+      if (!state.running) {
+        stopPipelinePolling();
+        if (state.artifacts) {
+          renderWebArtifacts(state.artifacts);
+        }
+        if (state.catalog && state.catalog.is_catalog_available) {
+          const cycleBadge = document.getElementById("cycle-badge");
+          if (cycleBadge && state.catalog.cycle) {
+            cycleBadge.textContent = `Cycle ${state.catalog.cycle}`;
+          }
+          if (!currentPlatePath && !currentUploadId) {
+            const initResp = await fetch("/api/init");
+            if (initResp.ok) {
+              const refreshed = await initResp.json();
+              onAppInitialized(refreshed);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.error("Pipeline status poll failed:", err);
+    }
+  };
+  pollOnce();
+  pipelinePollTimer = setInterval(pollOnce, 750);
+}
+
+async function refreshWebArtifacts() {
+  if (!isWebMode) return;
+  try {
+    const resp = await fetch("/api/artifacts");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderWebArtifacts(data);
+  } catch (err) {
+    console.error("Failed to load artifacts:", err);
+  }
+}
+
+function renderWebArtifacts(artifacts) {
+  const container = document.getElementById("web-artifacts-content");
+  if (!container || !artifacts) return;
+
+  const rows = [];
+  const cd = artifacts.chartdata;
+  if (cd && cd.available) {
+    rows.push(`
+      <div class="artifact-row">
+        <div class="artifact-info">
+          <div class="artifact-name">📦 ChartData.zip (Dynon SkyView Package)</div>
+          <div class="artifact-meta">${cd.plate_count.toLocaleString()} indexed plates • Plates.sqlite (${formatBytes(cd.db_size_bytes)})</div>
+        </div>
+        <a class="btn btn-primary btn-sm artifact-link" href="${escapeHtml(cd.download_url)}" download="ChartData.zip">⬇️ Download ChartData.zip</a>
+      </div>
+    `);
+  } else {
+    rows.push(`
+      <div class="artifact-row">
+        <div class="artifact-info">
+          <div class="artifact-name">📦 ChartData.zip</div>
+          <div class="artifact-meta">Not generated yet — click "Download FAA Data &amp; Generate Dynon Plates" or "Generate" above.</div>
+        </div>
+      </div>
+    `);
+  }
+
+  const ducs = artifacts.duc_files || [];
+  ducs.forEach(duc => {
+    rows.push(`
+      <div class="artifact-row">
+        <div class="artifact-info">
+          <div class="artifact-name">📡 ${escapeHtml(duc.name)}</div>
+          <div class="artifact-meta">${formatBytes(duc.size_bytes)} • Updated ${escapeHtml(duc.modified_iso.slice(0, 10))}</div>
+        </div>
+        <a class="btn btn-secondary btn-sm artifact-link" href="${escapeHtml(duc.download_url)}" download="${escapeHtml(duc.name)}">⬇️ Download .duc</a>
+      </div>
+    `);
+  });
+
+  if (ducs.length === 0) {
+    rows.push(`
+      <div class="empty-hint">No .duc navigation databases downloaded on server yet.</div>
+    `);
+  }
+
+  container.innerHTML = rows.join("");
 }
 
 // Real-Time Callback from Python to JS

@@ -14,13 +14,16 @@ SQLite database so pilots can search and browse plates by:
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-DEFAULT_FAA_PDF_DIR = Path("/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data")
+DEFAULT_FAA_PDF_DIR = Path(
+    os.environ.get("FAA_PDF_DATA_DIR", "/Users/GFahmy/Documents/RV-7/Software/sv_software/FAA_pdf_data")
+)
 DEFAULT_PLATES_DIR = DEFAULT_FAA_PDF_DIR  # Backwards-compatible alias
 
 CHART_CODE_LABELS: Dict[str, str] = {
@@ -112,7 +115,9 @@ class DTPPPlateBrowser:
         if cache_db_path is not None:
             self.db_path = Path(cache_db_path)
         else:
-            cache_dir = Path(__file__).resolve().parent.parent / ".cache"
+            cache_dir = Path(
+                os.environ.get("FAA_CACHE_DIR", str(Path(__file__).resolve().parent.parent / ".cache"))
+            )
             cache_dir.mkdir(parents=True, exist_ok=True)
             self.db_path = cache_dir / "dtpp_catalog.sqlite"
 

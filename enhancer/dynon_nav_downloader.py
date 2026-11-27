@@ -19,7 +19,9 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urljoin
 
 DYNON_NAV_PAGE_URL = "https://dynonavionics.com/us-aviation-obstacle-data.php"
-DEFAULT_DYNON_NAV_DIR = Path("/Users/GFahmy/Documents/RV-7/Software/sv_software")
+DEFAULT_DYNON_NAV_DIR = Path(
+    os.environ.get("DYNON_NAV_DIR", "/Users/GFahmy/Documents/RV-7/Software/sv_software")
+)
 
 
 @dataclass
