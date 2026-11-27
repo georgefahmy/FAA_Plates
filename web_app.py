@@ -33,7 +33,6 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from cli import enhance_pdf_plate, enhance_plate_image
-from desktop_api import _chart_sort_key
 from enhancer.compositor import export_enhanced_pdf_bytes
 from enhancer.dynon_nav_downloader import (
     DEFAULT_DYNON_NAV_DIR,
@@ -222,6 +221,27 @@ def _to_b64_png(img: Image.Image) -> str:
     buf = io.BytesIO()
     img.save(buf, format="PNG", optimize=True)
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _chart_sort_key(chart) -> Tuple[int, str, str]:
+    code = (chart.chart_code or "").upper()
+    if code in ("IAP", "IAC", "DAU"):
+        group = 0
+    elif code == "APD":
+        group = 1
+    elif code in ("DP", "ODP"):
+        group = 2
+    elif code in ("STR", "STAR"):
+        group = 3
+    elif code == "MIN":
+        group = 4
+    elif code == "HOT":
+        group = 5
+    elif code == "LAH":
+        group = 6
+    else:
+        group = 7
+    return (group, chart.chart_name, chart.file_name)
 
 
 def _serialize_chart(c) -> Dict[str, Any]:
