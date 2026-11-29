@@ -682,10 +682,8 @@ async def api_init(request: Request) -> Dict[str, Any]:
             charts.sort(key=_chart_sort_key)
             default_charts = [_serialize_chart(c) for c in charts]
 
-    editions, dynon_dbs = await asyncio.gather(
-        asyncio.to_thread(_get_cached_editions),
-        asyncio.to_thread(_get_cached_dynon_dbs),
-    )
+    editions = await asyncio.to_thread(_get_cached_editions)
+    dynon_dbs: List[Dict[str, Any]] = []
 
     latest_xml = find_latest_dtpp_xml(DEFAULT_FAA_PDF_DIR) or DEFAULT_XML_PATH
 

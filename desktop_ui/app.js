@@ -61,6 +61,8 @@ async function bootstrapWebMode() {
 
   // Enable web-only UI controls & hide native folder picker buttons
   document.querySelectorAll(".browse-folder-btn").forEach(btn => btn.classList.add("hidden"));
+  const genHeading = document.getElementById("dynon-gen-heading");
+  if (genHeading) genHeading.textContent = "⚡ 2. Dynon Avionics SkyView Package Generator";
   const uploadBtn = document.getElementById("btn-upload-plate");
   if (uploadBtn) uploadBtn.classList.remove("hidden");
   const artifactsCard = document.getElementById("web-artifacts-card");
@@ -158,6 +160,8 @@ function onAppInitialized(data) {
   if (data.mode === "web") {
     isWebMode = true;
     document.body.classList.add("web-mode");
+    const genHeading = document.getElementById("dynon-gen-heading");
+    if (genHeading) genHeading.textContent = "⚡ 2. Dynon Avionics SkyView Package Generator";
   }
 
   installedEditions = data.installed_editions || [];
@@ -1015,9 +1019,9 @@ async function triggerPipeline(action) {
           dpi: 200,
           delete_zips: true,
           force: false,
-          include_nav: includeNav,
-          nav_url: navUrl,
-          nav_filename: navFilename,
+          include_nav: false,
+          nav_url: "",
+          nav_filename: "",
         }),
       });
       const data = await resp.json();
@@ -1132,25 +1136,6 @@ function renderWebArtifacts(artifacts) {
           <div class="artifact-meta">Not generated yet — click "Download FAA Data &amp; Generate Dynon Plates" or "Generate" above.</div>
         </div>
       </div>
-    `);
-  }
-
-  const ducs = artifacts.duc_files || [];
-  ducs.forEach(duc => {
-    rows.push(`
-      <div class="artifact-row">
-        <div class="artifact-info">
-          <div class="artifact-name">📡 ${escapeHtml(duc.name)}</div>
-          <div class="artifact-meta">${formatBytes(duc.size_bytes)} • Updated ${escapeHtml(duc.modified_iso.slice(0, 10))}</div>
-        </div>
-        <a class="btn btn-secondary btn-sm artifact-link" href="${escapeHtml(duc.download_url)}" download="${escapeHtml(duc.name)}">⬇️ Download .duc</a>
-      </div>
-    `);
-  });
-
-  if (ducs.length === 0) {
-    rows.push(`
-      <div class="empty-hint">No .duc navigation databases downloaded on server yet.</div>
     `);
   }
 

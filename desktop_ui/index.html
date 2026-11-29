@@ -200,7 +200,7 @@
           </div>
         </div>
 
-        <div class="panel-card">
+        <div class="panel-card desktop-only-field">
           <div class="card-header">
             <h3>📡 2. Dynon Aviation & Obstacle Database (.duc)</h3>
             <p class="card-desc">Official Dynon SkyView navigation data from dynonavionics.com (N890GF Tracker integration).</p>
@@ -232,7 +232,7 @@
 
         <div class="panel-card">
           <div class="card-header">
-            <h3>⚡ 3. Dynon Avionics SkyView Package Generator</h3>
+            <h3 id="dynon-gen-heading">⚡ 3. Dynon Avionics SkyView Package Generator</h3>
             <p class="card-desc">Generates Plates.sqlite and standardized single-page 200 DPI PNGs.</p>
           </div>
 
@@ -261,7 +261,7 @@
               </div>
             </div>
 
-            <div class="form-group full-width">
+            <div class="form-group full-width desktop-only-field">
               <label class="checkbox-row">
                 <input type="checkbox" id="chk-include-nav" checked>
                 <span>Also download Dynon Aviation & Obstacle Database (.duc) during pipeline run</span>
@@ -314,8 +314,8 @@
         <div id="web-artifacts-card" class="panel-card hidden">
           <div class="card-header card-header-row">
             <div>
-              <h3>💾 Server Downloads (Dynon ChartData &amp; .duc)</h3>
-              <p class="card-desc">Download generated Dynon SkyView packages and aviation/obstacle databases from the server.</p>
+              <h3>💾 Server Downloads (Dynon ChartData)</h3>
+              <p class="card-desc">Download the generated Dynon SkyView ChartData.zip package from the server.</p>
             </div>
             <button class="btn btn-secondary btn-sm" onclick="refreshWebArtifacts()">↻ Refresh</button>
           </div>
