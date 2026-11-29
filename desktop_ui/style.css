@@ -949,3 +949,13 @@ body {
   font-size: 13px;
   font-weight: 500;
 }
+
+body.web-mode .desktop-only-field {
+  display: none !important;
+}
+
+body.web-mode .cycle-select-group {
+  width: auto;
+  flex: 1;
+  max-width: 460px;
+}

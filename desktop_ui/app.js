@@ -57,6 +57,7 @@ async function bootstrapWebMode() {
   if (appBootstrapped) return;
   appBootstrapped = true;
   isWebMode = true;
+  document.body.classList.add("web-mode");
 
   // Enable web-only UI controls & hide native folder picker buttons
   document.querySelectorAll(".browse-folder-btn").forEach(btn => btn.classList.add("hidden"));
@@ -146,8 +147,6 @@ function applyAdminControlState() {
   if (banner) {
     banner.classList.toggle("hidden", !disabled);
   }
-  const forceChk = document.getElementById("chk-force-download");
-  if (forceChk) forceChk.disabled = disabled;
   if (disabled) {
     setPipelineActionButtonsEnabled(false);
     const btnNav = document.getElementById("btn-download-nav-only");
@@ -158,6 +157,7 @@ function applyAdminControlState() {
 function onAppInitialized(data) {
   if (data.mode === "web") {
     isWebMode = true;
+    document.body.classList.add("web-mode");
   }
 
   installedEditions = data.installed_editions || [];
@@ -845,11 +845,10 @@ async function downloadDynonNavOnly() {
 
   try {
     if (isWebMode) {
-      const force = Boolean(document.getElementById("chk-force-download")?.checked);
       const resp = await fetch("/api/dynon-nav/download", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: navUrl, filename, force }),
+        body: JSON.stringify({ url: navUrl, filename, force: false }),
       });
       const res = await resp.json();
       if (!resp.ok) {
@@ -1005,7 +1004,6 @@ async function triggerPipeline(action) {
 
   try {
     if (isWebMode) {
-      const force = Boolean(document.getElementById("chk-force-download")?.checked);
       const resp = await fetch("/api/pipeline/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1016,7 +1014,7 @@ async function triggerPipeline(action) {
           png_mode: dynonMode,
           dpi: 200,
           delete_zips: true,
-          force,
+          force: false,
           include_nav: includeNav,
           nav_url: navUrl,
           nav_filename: navFilename,

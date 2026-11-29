@@ -184,20 +184,13 @@
               <label>Custom 6-Digit Code (YYMMDD)</label>
               <input type="text" id="custom-edition-input" class="input-text" placeholder="261029">
             </div>
-            <div class="form-group folder-path-group">
+            <div class="form-group folder-path-group desktop-only-field">
               <label>FAA Source Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-faa-dir" class="input-text" readonly>
                 <button class="btn btn-secondary btn-sm browse-folder-btn" onclick="browseFolder('faa')">Browse...</button>
               </div>
             </div>
-          </div>
-
-          <div class="form-group" style="margin-top: 12px;">
-            <label class="checkbox-row">
-              <input type="checkbox" id="chk-force-download">
-              <span>Force re-download even if cycle / .duc file is already on server</span>
-            </label>
           </div>
 
           <div class="action-bar">
@@ -221,7 +214,7 @@
               </select>
             </div>
 
-            <div class="form-group full-width">
+            <div class="form-group full-width desktop-only-field">
               <label>Software / Nav Target Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-nav-dir" class="input-text" readonly>
@@ -260,7 +253,7 @@
               </div>
             </div>
 
-            <div class="form-group full-width">
+            <div class="form-group full-width desktop-only-field">
               <label>Target Destination Folder</label>
               <div class="input-action-row">
                 <input type="text" id="path-out-dir" class="input-text" readonly>
