@@ -25,6 +25,10 @@
       </button>
     </div>
 
+    <button id="bg-task-pill" class="bg-task-pill hidden" onclick="switchTab('dynon')" title="Background server task running — click to view progress">
+      ⚙️ Background Task
+    </button>
+
     <div class="nav-actions">
       <button id="btn-save-png" class="btn btn-secondary btn-sm" onclick="exportCurrentPlate('png')" title="Save Enhanced PNG">
         ⬇️ PNG
@@ -197,6 +201,7 @@
             <button id="btn-run-dl" class="btn btn-primary" onclick="triggerPipeline('download_only')">
               📥 Download FAA d-TPP Data Only
             </button>
+            <span id="cycle-server-status" class="server-status-badge hidden"></span>
           </div>
         </div>
 
@@ -277,6 +282,7 @@
             <button id="btn-run-gen" class="btn btn-secondary" onclick="triggerPipeline('generate_only')">
               ⚡ Generate
             </button>
+            <span id="gen-worker-hint" class="gen-worker-hint hidden"></span>
           </div>
         </div>
 

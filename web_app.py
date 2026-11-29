@@ -14,7 +14,9 @@ import base64
 import hashlib
 import io
 import logging
+import multiprocessing
 import os
+import queue
 import sqlite3
 import threading
 import time
@@ -71,6 +73,188 @@ MAX_UPLOAD_ITEMS = 20
 ALLOWED_UPLOAD_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 METADATA_TTL_SECONDS = 1800  # 30 minutes
 DEFAULT_ADMIN_EMAILS = "geofahm@gmail.com"
+
+
+def _get_chartdata_workers() -> int:
+    """Cap background ChartData worker threads so the Pi keeps cores free for live browsing."""
+    try:
+        raw = int(os.environ.get("CHARTDATA_MAX_WORKERS", "2"))
+    except ValueError:
+        raw = 2
+    max_safe = max(1, (os.cpu_count() or 2) - 1)
+    return max(1, min(raw, max_safe))
+
+
+def _get_chartdata_nice() -> int:
+    try:
+        raw = int(os.environ.get("CHARTDATA_NICE", "15"))
+    except ValueError:
+        raw = 15
+    return max(0, min(19, raw))
+
+
+class _MPPipelineController:
+    """Process-safe pause/resume/stop controller compatible with `PipelineController`."""
+
+    def __init__(self, pause_event: Any, stop_event: Any) -> None:
+        self._pause_event = pause_event
+        self._stop_event = stop_event
+
+    @property
+    def is_stopped(self) -> bool:
+        return bool(self._stop_event.is_set())
+
+    @property
+    def is_paused(self) -> bool:
+        return bool(self._pause_event.is_set())
+
+    def pause(self) -> None:
+        self._pause_event.set()
+
+    def resume(self) -> None:
+        self._pause_event.clear()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        self._pause_event.clear()
+
+    def check_point(self, poll_interval: float = 0.15) -> bool:
+        if self._stop_event.is_set():
+            return False
+        while self._pause_event.is_set():
+            if self._stop_event.is_set():
+                return False
+            time.sleep(poll_interval)
+        return not self._stop_event.is_set()
+
+
+class _CompositeController:
+    """Forwards pause/resume/stop signals to both in-process downloads and spawned subprocesses."""
+
+    def __init__(self) -> None:
+        self._thread_ctrl = PipelineController()
+        self._mp_pause: Any = None
+        self._mp_stop: Any = None
+
+    def attach_subprocess(self, pause_event: Any, stop_event: Any) -> None:
+        self._mp_pause = pause_event
+        self._mp_stop = stop_event
+        if self._thread_ctrl.is_stopped:
+            stop_event.set()
+            pause_event.clear()
+        elif self._thread_ctrl.is_paused:
+            pause_event.set()
+
+    @property
+    def is_stopped(self) -> bool:
+        return self._thread_ctrl.is_stopped
+
+    @property
+    def is_paused(self) -> bool:
+        return self._thread_ctrl.is_paused
+
+    def pause(self) -> None:
+        self._thread_ctrl.pause()
+        if self._mp_pause is not None:
+            self._mp_pause.set()
+
+    def resume(self) -> None:
+        self._thread_ctrl.resume()
+        if self._mp_pause is not None:
+            self._mp_pause.clear()
+
+    def stop(self) -> None:
+        self._thread_ctrl.stop()
+        if self._mp_stop is not None:
+            self._mp_stop.set()
+        if self._mp_pause is not None:
+            self._mp_pause.clear()
+
+    def check_point(self, poll_interval: float = 0.15) -> bool:
+        return self._thread_ctrl.check_point(poll_interval=poll_interval)
+
+
+def _chartdata_worker_entry(
+    xml_path_str: str,
+    faa_dir_str: str,
+    out_dir_str: str,
+    format_type: str,
+    png_mode: str,
+    dpi: int,
+    workers: int,
+    nice_level: int,
+    progress_q: Any,
+    pause_event: Any,
+    stop_event: Any,
+) -> None:
+    """Isolated low-priority child-process entrypoint for CPU-bound ChartData generation."""
+    for env_var in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        os.environ[env_var] = "1"
+    try:
+        os.nice(nice_level)
+    except Exception:
+        pass
+    try:
+        import cv2
+        cv2.setNumThreads(1)
+    except Exception:
+        pass
+
+    ctrl = _MPPipelineController(pause_event, stop_event)
+    last_emit = [0.0]
+
+    def _cb(p: RecreateProgress) -> None:
+        now = time.time()
+        if p.stage != "complete" and (now - last_emit[0]) < 0.30 and p.completed < p.total:
+            return
+        last_emit[0] = now
+        try:
+            progress_q.put_nowait(
+                {
+                    "type": "progress",
+                    "stage": p.stage,
+                    "completed": int(p.completed),
+                    "total": int(p.total),
+                    "speed_per_sec": float(p.speed_per_sec),
+                    "eta_seconds": float(p.eta_seconds),
+                    "message": str(p.message),
+                }
+            )
+        except Exception:
+            pass
+
+    try:
+        summary = build_chartdata(
+            xml_path=Path(xml_path_str),
+            faa_data_dir=Path(faa_dir_str),
+            output_dir=Path(out_dir_str),
+            output_format=format_type,
+            png_mode=png_mode,
+            dpi=dpi,
+            workers=workers,
+            progress_callback=_cb,
+            controller=ctrl,
+        )
+        if ctrl.is_stopped or summary.get("stopped"):
+            progress_q.put({"type": "stopped"})
+        else:
+            progress_q.put(
+                {
+                    "type": "complete",
+                    "summary": {
+                        "total_charts": int(summary.get("total_charts", 0)),
+                        "airports": int(summary.get("total_airports", 0)),
+                        "time": f"{float(summary.get('total_time', 0.0)):.1f}s",
+                        "output_dir": out_dir_str,
+                    },
+                }
+            )
+    except Exception as exc:
+        try:
+            progress_q.put({"type": "error", "error": str(exc)})
+        except Exception:
+            pass
+        raise
 
 
 def _get_admin_emails() -> Set[str]:
@@ -697,6 +881,7 @@ async def api_init(request: Request) -> Dict[str, Any]:
         "to_edate": snap["to_edate"],
         "total_airports": snap["total_airports"],
         "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR),
+        "chartdata_workers": _get_chartdata_workers(),
         "xml_path": str(b.xml_path) if b.xml_path else str(latest_xml),
         "faa_dir": str(DEFAULT_FAA_PDF_DIR),
         "output_dir": str(DEFAULT_OUTPUT_DIR),
@@ -934,7 +1119,7 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
             if req.nav_filename:
                 _validate_duc_target(req.nav_filename)
 
-        controller = PipelineController()
+        controller = _CompositeController()
         _controller = controller
         _pipeline_state.update(
             {
@@ -965,8 +1150,9 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
             target_out.mkdir(parents=True, exist_ok=True)
             target_nav.mkdir(parents=True, exist_ok=True)
 
-            # Conservative worker count so Raspberry Pi stays responsive
-            pi_workers = min(4, max(1, os.cpu_count() or 2))
+            # Strictly cap ChartData workers so the Pi keeps cores free for live plate browsing
+            pi_workers = _get_chartdata_workers()
+            nice_level = _get_chartdata_nice()
 
             if req.include_nav and req.nav_url:
                 if not controller.check_point():
@@ -1079,45 +1265,99 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                     )
                     return
 
+                requested_xml = target_faa / f"DDTPPE_{req.edition.strip()}" / "d-TPP_Metafile.xml"
                 if not xml_path:
-                    xml_path = find_latest_dtpp_xml(target_faa) or DEFAULT_XML_PATH
+                    xml_path = requested_xml if requested_xml.is_file() else (find_latest_dtpp_xml(target_faa) or DEFAULT_XML_PATH)
 
                 _update_pipeline_state(
                     stage="generating",
-                    status="Initializing Dynon ChartData generator...",
+                    status=f"Running background ChartData build ({pi_workers} CPU cores, low priority)...",
                     progress=0.0,
+                    volume=f"{pi_workers} cores (nice {nice_level})",
                 )
 
-                def _gen_cb(p: RecreateProgress) -> None:
-                    pct = min(1.0, p.completed / max(1, p.total)) if p.total > 0 else 0.0
-                    _update_pipeline_state(
-                        stage="generate",
-                        status=f"[{p.stage.upper()}] {p.message}",
-                        progress=pct,
-                        speed=f"{p.speed_per_sec:.1f} pl/s",
-                        eta=f"{p.eta_seconds:.0f}s",
-                        completed=p.completed,
-                        total=p.total,
-                    )
+                ctx = multiprocessing.get_context("spawn")
+                progress_q = ctx.Queue()
+                mp_pause = ctx.Event()
+                mp_stop = ctx.Event()
+                controller.attach_subprocess(mp_pause, mp_stop)
 
-                summary = build_chartdata(
-                    xml_path=Path(str(xml_path)),
-                    faa_data_dir=target_faa,
-                    output_dir=target_out,
-                    output_format=req.format_type,
-                    png_mode=req.png_mode,
-                    dpi=req.dpi,
-                    workers=pi_workers,
-                    progress_callback=_gen_cb,
-                    controller=controller,
+                proc = ctx.Process(
+                    target=_chartdata_worker_entry,
+                    args=(
+                        str(xml_path),
+                        str(target_faa),
+                        str(target_out),
+                        req.format_type,
+                        req.png_mode,
+                        int(req.dpi),
+                        pi_workers,
+                        nice_level,
+                        progress_q,
+                        mp_pause,
+                        mp_stop,
+                    ),
+                    daemon=True,
                 )
+                proc.start()
 
-                if controller.is_stopped or summary.get("stopped"):
+                final_msg: Optional[Dict[str, Any]] = None
+                while proc.is_alive() or not progress_q.empty():
+                    try:
+                        msg = progress_q.get(timeout=0.5)
+                    except queue.Empty:
+                        continue
+
+                    mtype = msg.get("type")
+                    if mtype == "progress":
+                        total = max(0, int(msg.get("total", 0)))
+                        completed = max(0, int(msg.get("completed", 0)))
+                        pct = min(1.0, completed / max(1, total)) if total > 0 else 0.0
+                        eta_s = float(msg.get("eta_seconds", 0.0))
+                        spd = float(msg.get("speed_per_sec", 0.0))
+                        _update_pipeline_state(
+                            stage="generate",
+                            status=f"[{str(msg.get('stage', 'generate')).upper()}] {msg.get('message', '')}",
+                            progress=pct,
+                            speed=f"{spd:.1f} pl/s",
+                            eta=f"{eta_s:.0f}s",
+                            completed=completed,
+                            total=total,
+                            volume=f"{pi_workers} cores (nice {nice_level})",
+                        )
+                    elif mtype in ("complete", "stopped", "error"):
+                        final_msg = msg
+
+                proc.join(timeout=10)
+                if proc.is_alive():
+                    proc.terminate()
+                    proc.join(timeout=5)
+
+                if (final_msg and final_msg.get("type") == "stopped") or controller.is_stopped:
                     _update_pipeline_state(
                         running=False,
                         is_stopped=True,
                         stage="stopped",
                         status="🛑 Generation stopped by user",
+                    )
+                    return
+
+                if final_msg and final_msg.get("type") == "error":
+                    _update_pipeline_state(
+                        running=False,
+                        stage="error",
+                        status=f"Error: {final_msg.get('error', 'Generation failed')}",
+                        error=str(final_msg.get("error", "Generation failed")),
+                    )
+                    return
+
+                if final_msg is None:
+                    exit_code = proc.exitcode
+                    _update_pipeline_state(
+                        running=False,
+                        stage="error",
+                        status=f"Error: Background ChartData worker exited unexpectedly (code {exit_code})",
+                        error=f"Background worker exited with code {exit_code}",
                     )
                     return
 
@@ -1129,19 +1369,17 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                     except Exception:
                         pass
 
+                gen_summary = dict(final_msg.get("summary") or {})
+                gen_summary["skipped_download"] = bool(dl_res.get("skipped", False))
+                gen_summary["pruned"] = dl_res.get("pruned", [])
+                gen_summary["workers"] = pi_workers
+
                 _update_pipeline_state(
                     running=False,
                     stage="complete",
                     status="Finished! ChartData package ready for download.",
                     progress=1.0,
-                    summary={
-                        "total_charts": summary.get("total_charts", 0),
-                        "airports": summary.get("total_airports", 0),
-                        "time": f"{summary.get('total_time', 0):.1f}s",
-                        "output_dir": str(target_out),
-                        "skipped_download": bool(dl_res.get("skipped", False)),
-                        "pruned": dl_res.get("pruned", []),
-                    },
+                    summary=gen_summary,
                 )
             else:
                 skipped = bool(dl_res.get("skipped", False))
@@ -1185,6 +1423,7 @@ def api_pipeline_status() -> Dict[str, Any]:
     state = _pipeline_snapshot()
     state["catalog"] = _catalog_snapshot(b)
     state["artifacts"] = _list_artifacts()
+    state["chartdata_workers"] = _get_chartdata_workers()
     return state
 
 

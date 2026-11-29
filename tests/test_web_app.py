@@ -195,3 +195,63 @@ def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
 
         r_pause_admin = client.post("/api/pipeline/pause", headers=admin_hdr)
         assert r_pause_admin.status_code == 200
+
+
+def test_chartdata_workers_cap_and_init_field(client: TestClient, monkeypatch):
+    monkeypatch.setenv("CHARTDATA_MAX_WORKERS", "2")
+    assert web_app._get_chartdata_workers() == 2
+
+    # Even if configured higher than cpu_count, strictly stays capped below total CPUs
+    monkeypatch.setenv("CHARTDATA_MAX_WORKERS", "999")
+    capped = web_app._get_chartdata_workers()
+    assert 1 <= capped <= max(1, (os.cpu_count() or 2) - 1)
+
+    with (
+        patch("web_app._get_cached_editions", return_value=[]),
+        patch("web_app._get_cached_dynon_dbs", return_value=[]),
+    ):
+        resp = client.get("/api/init")
+    assert resp.status_code == 200
+    assert resp.json()["chartdata_workers"] == capped
+
+
+def test_mp_pipeline_controller_pause_resume_stop():
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")
+    pause_ev = ctx.Event()
+    stop_ev = ctx.Event()
+    ctrl = web_app._MPPipelineController(pause_ev, stop_ev)
+
+    assert ctrl.check_point() is True
+    assert ctrl.is_paused is False
+    assert ctrl.is_stopped is False
+
+    ctrl.pause()
+    assert ctrl.is_paused is True
+    ctrl.resume()
+    assert ctrl.is_paused is False
+    assert ctrl.check_point() is True
+
+    ctrl.pause()
+    ctrl.stop()
+    assert ctrl.is_stopped is True
+    assert ctrl.is_paused is False
+    assert ctrl.check_point() is False
+
+
+def test_browsing_endpoints_responsive_while_pipeline_running(client: TestClient):
+    with web_app._pipeline_lock:
+        prev_running = web_app._pipeline_state["running"]
+        web_app._pipeline_state["running"] = True
+    try:
+        r_health = client.get("/api/health")
+        assert r_health.status_code == 200
+        assert r_health.json()["status"] == "ok"
+
+        r_airports = client.get("/api/airports?q=E16")
+        assert r_airports.status_code == 200
+        assert isinstance(r_airports.json(), list)
+    finally:
+        with web_app._pipeline_lock:
+            web_app._pipeline_state["running"] = prev_running

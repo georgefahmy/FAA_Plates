@@ -22,6 +22,7 @@ let isAdminUser = true;
 let installedEditions = [];
 let installedDucNames = new Set();
 let availableEditionsList = [];
+let serverChartdataWorkers = 2;
 let appBootstrapped = false;
 let pipelinePollTimer = null;
 
@@ -63,6 +64,8 @@ async function bootstrapWebMode() {
   document.querySelectorAll(".browse-folder-btn").forEach(btn => btn.classList.add("hidden"));
   const genHeading = document.getElementById("dynon-gen-heading");
   if (genHeading) genHeading.textContent = "⚡ 2. Dynon Avionics SkyView Package Generator";
+  const customInput = document.getElementById("custom-edition-input");
+  if (customInput) customInput.addEventListener("input", updateDynamicActionControls);
   const uploadBtn = document.getElementById("btn-upload-plate");
   if (uploadBtn) uploadBtn.classList.remove("hidden");
   const artifactsCard = document.getElementById("web-artifacts-card");
@@ -143,6 +146,73 @@ function refreshServerOptionBadges() {
   }
 }
 
+function getSelectedEdition() {
+  const cycleSelect = document.getElementById("dynon-cycle-select");
+  if (!cycleSelect) return "";
+  if (cycleSelect.value === "custom") {
+    return (document.getElementById("custom-edition-input")?.value || "").trim();
+  }
+  return (cycleSelect.value || "").trim();
+}
+
+function updateDynamicActionControls() {
+  if (!isWebMode) return;
+
+  const ed = getSelectedEdition();
+  const onServer = Boolean(ed && installedEditions.includes(ed));
+  const hasAnyCatalog = installedEditions.length > 0;
+  const lockControls = !isAdminUser || isPipelineRunning;
+
+  const btnDl = document.getElementById("btn-run-dl");
+  const statusBadge = document.getElementById("cycle-server-status");
+  if (btnDl && statusBadge) {
+    if (onServer) {
+      btnDl.classList.add("hidden");
+      statusBadge.textContent = `✅ Cycle ${ed} is already on the server — ready to browse or generate ChartData`;
+      statusBadge.classList.remove("hidden");
+    } else {
+      statusBadge.classList.add("hidden");
+      btnDl.classList.remove("hidden");
+      btnDl.textContent = ed ? `📥 Download Cycle ${ed} to Server` : "📥 Download FAA d-TPP Data";
+      btnDl.disabled = lockControls;
+    }
+  }
+
+  const btnAll = document.getElementById("btn-run-all");
+  const btnGen = document.getElementById("btn-run-gen");
+  if (btnAll && btnGen) {
+    if (onServer) {
+      btnAll.classList.add("hidden");
+      btnGen.classList.remove("hidden");
+      btnGen.className = "btn btn-primary btn-lg";
+      btnGen.textContent = `⚡ Generate Dynon ChartData (Cycle ${ed})`;
+      btnGen.disabled = lockControls;
+    } else {
+      btnAll.classList.remove("hidden");
+      btnAll.className = "btn btn-primary btn-lg";
+      btnAll.textContent = ed
+        ? `🚀 Download Cycle ${ed} & Generate Dynon Plates`
+        : "🚀 Download FAA Data & Generate Dynon Plates";
+      btnAll.disabled = lockControls;
+
+      if (hasAnyCatalog) {
+        btnGen.classList.remove("hidden");
+        btnGen.className = "btn btn-secondary";
+        btnGen.textContent = `⚡ Generate from Current Server Cycle (${installedEditions[0]})`;
+        btnGen.disabled = lockControls;
+      } else {
+        btnGen.classList.add("hidden");
+      }
+    }
+  }
+
+  const workerHint = document.getElementById("gen-worker-hint");
+  if (workerHint) {
+    workerHint.textContent = `Runs in background • max ${serverChartdataWorkers} CPU cores (low priority)`;
+    workerHint.classList.remove("hidden");
+  }
+}
+
 function applyAdminControlState() {
   const banner = document.getElementById("admin-readonly-banner");
   const disabled = isWebMode && !isAdminUser;
@@ -154,6 +224,7 @@ function applyAdminControlState() {
     const btnNav = document.getElementById("btn-download-nav-only");
     if (btnNav) btnNav.disabled = true;
   }
+  updateDynamicActionControls();
 }
 
 function onAppInitialized(data) {
@@ -164,6 +235,9 @@ function onAppInitialized(data) {
     if (genHeading) genHeading.textContent = "⚡ 2. Dynon Avionics SkyView Package Generator";
   }
 
+  if (data.chartdata_workers) {
+    serverChartdataWorkers = Number(data.chartdata_workers) || 2;
+  }
   installedEditions = data.installed_editions || [];
   installedDucNames = new Set(
     ((data.artifacts && data.artifacts.duc_files) || []).map(d => d.name)
@@ -787,6 +861,7 @@ function onCycleSelectChange() {
   } else {
     customGroup.style.display = "none";
   }
+  updateDynamicActionControls();
 }
 
 function setDynonFormat(fmt) {
@@ -897,6 +972,11 @@ function dismissProgressCard() {
     card.classList.add("hidden");
     card.classList.remove("completed", "stopped", "error");
   }
+  const pill = document.getElementById("bg-task-pill");
+  if (pill && !isPipelineRunning) {
+    pill.classList.add("hidden");
+    pill.classList.remove("running", "done", "error");
+  }
 }
 
 function setPipelineActionButtonsEnabled(enabled) {
@@ -906,6 +986,32 @@ function setPipelineActionButtonsEnabled(enabled) {
   if (btnAll) btnAll.disabled = !enabled;
   if (btnDl) btnDl.disabled = !enabled;
   if (btnGen) btnGen.disabled = !enabled;
+  updateDynamicActionControls();
+}
+
+function updateBackgroundTaskPill(p) {
+  if (!isWebMode) return;
+  const pill = document.getElementById("bg-task-pill");
+  if (!pill || !p) return;
+
+  if (p.stage === "complete") {
+    pill.classList.remove("hidden", "running", "error");
+    pill.classList.add("done");
+    pill.textContent = "✅ Background Build Ready";
+    return;
+  }
+  if (p.stage === "error" || p.is_stopped || p.stage === "stopped") {
+    pill.classList.remove("hidden", "running", "done");
+    pill.classList.add("error");
+    pill.textContent = p.stage === "error" ? "⚠️ Task Failed" : "🛑 Task Stopped";
+    return;
+  }
+
+  pill.classList.remove("hidden", "done", "error");
+  pill.classList.add("running");
+  const pct = Math.round((p.progress || 0) * 100);
+  const stageLabel = (p.stage || "working").toUpperCase();
+  pill.textContent = `⚙️ ${stageLabel} ${pct}%`;
 }
 
 async function togglePausePipeline() {
@@ -968,6 +1074,7 @@ function showRunningProgressCard(initialState) {
   isPipelineRunning = true;
   isPipelinePaused = Boolean(initialState && initialState.is_paused);
   setPipelineActionButtonsEnabled(false);
+  updateBackgroundTaskPill(initialState || { stage: "starting", progress: 0 });
 
   const pauseBtn = document.getElementById("btn-pipeline-pause");
   const stopBtn = document.getElementById("btn-pipeline-stop");
@@ -1144,6 +1251,7 @@ function renderWebArtifacts(artifacts) {
 
 // Real-Time Callback from Python to JS
 window.__onPipelineProgress = function(p) {
+  updateBackgroundTaskPill(p);
   const progressCard = document.getElementById("progress-card");
   const statusEl = document.getElementById("prog-status");
   const fillEl = document.getElementById("prog-fill");
