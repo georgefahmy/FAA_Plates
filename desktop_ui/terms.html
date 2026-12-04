@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Terms of Service — FAA Plate Enhancer</title>
+  <link rel="icon" type="image/png" href="/assets/app_icon.png">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body {
+      height: auto;
+      min-height: 100vh;
+      overflow-y: auto;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .legal-shell {
+      width: 100%;
+      max-width: 880px;
+      margin: 24px auto 40px;
+      padding: 0 18px;
+      flex: 1 0 auto;
+    }
+    .legal-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 28px 32px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    }
+    .legal-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .legal-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(0, 215, 245, 0.1);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 215, 245, 0.3);
+    }
+    .legal-safety-banner {
+      background: rgba(255, 165, 0, 0.12);
+      border: 1px solid rgba(255, 165, 0, 0.45);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      margin-bottom: 22px;
+      color: #fde68a;
+    }
+    .legal-safety-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: #fbbf24;
+      margin-bottom: 6px;
+    }
+    .legal-safety-banner p {
+      font-size: 13px;
+      line-height: 1.55;
+      color: #fef3c7;
+      margin: 0;
+    }
+    .legal-card h1 {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--text-primary);
+    }
+    .legal-lead {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 18px;
+      line-height: 1.5;
+    }
+    .legal-section {
+      margin-bottom: 20px;
+    }
+    .legal-section:last-child {
+      margin-bottom: 0;
+    }
+    .legal-section h2 {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 8px;
+    }
+    .legal-section p,
+    .legal-section li {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+    .legal-section p + p {
+      margin-top: 8px;
+    }
+    .legal-section ul {
+      padding-left: 20px;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .legal-section code {
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+    .legal-section a,
+    .legal-footer a {
+      color: var(--cyan);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .legal-section a:hover,
+    .legal-footer a:hover {
+      text-decoration: underline;
+    }
+    .legal-footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 0 16px 28px;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body, .legal-card {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      .legal-card h1, .legal-section h2, .legal-safety-title { color: #111827 !important; }
+      .legal-section p, .legal-section li, .legal-lead, .legal-safety-banner p { color: #1f2937 !important; }
+      .legal-safety-banner { border: 1px solid #9ca3af !important; background: #f9fafb !important; }
+      .legal-shell { max-width: 100%; margin: 0; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top-nav no-print">
+    <a href="/" class="nav-brand" style="text-decoration:none;">
+      <img src="/assets/app_icon.png" class="brand-logo-img" alt="FAA Plate Enhancer Logo">
+      <span class="brand-title">FAA Plate Enhancer</span>
+      <span class="badge-version">v{{APP_VERSION}}</span>
+    </a>
+    <div class="nav-actions">
+      <a href="/" class="btn btn-secondary btn-sm" style="text-decoration:none;">← Back to Plate Enhancer</a>
+      <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">🖨️ Print</button>
+    </div>
+  </header>
+
+  <main class="legal-shell">
+    <div class="legal-card">
+      <h1>Terms of Service</h1>
+      <p class="legal-lead">
+        Terms, conditions, and aviation safety disclaimers governing access to and use of the FAA Plate Enhancer web service.
+      </p>
+
+      <div class="legal-meta">
+        <div>
+          <strong>Version {{TERMS_VERSION}}</strong> &bull; Last Updated: {{TERMS_LAST_UPDATED}}
+        </div>
+        <span class="legal-badge">Aviation Briefing Utility Terms</span>
+      </div>
+
+      <div class="legal-safety-banner" role="note">
+        <div class="legal-safety-title">NOT FOR PRIMARY IFR NAVIGATION — SUPPLEMENTAL BRIEFING AID ONLY</div>
+        <p>
+          FAA Plate Enhancer is an experimental, automated 4-color chart highlighting and Dynon ChartData formatting utility.
+          It is <strong>not</strong> an FAA-approved, TSO-certified, or official primary navigation source. Automated OCR and
+          color-overlay algorithms can misread, omit, or partially obscure chart symbols, frequencies, altitudes, minimums,
+          notes, or restrictions. This service is not affiliated with, endorsed by, or sponsored by the Federal Aviation
+          Administration (FAA) or Dynon Avionics.
+        </p>
+      </div>
+
+      <section class="legal-section">
+        <h2>1. Acceptance of Terms</h2>
+        <p>
+          By accessing, browsing, creating an account on, or downloading files from FAA Plate Enhancer (the &ldquo;Service&rdquo;),
+          you agree to be bound by these Terms of Service (&ldquo;Terms&rdquo;). If you do not agree to these Terms, do not
+          access or use the Service.
+        </p>
+        <p>
+          You represent that you are legally capable of entering into a binding agreement under applicable law. If you use the
+          Service on behalf of a flight group or organization, you represent that you have authority to bind that entity to these Terms.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>2. Pilot-in-Command Responsibility &amp; Aviation Safety Disclaimer</h2>
+        <p>
+          Under <strong>14 CFR &sect; 91.3</strong> and <strong>14 CFR &sect; 91.103</strong> (and equivalent international aviation
+          regulations), the Pilot-in-Command (PIC) is directly responsible for, and is the final authority as to, the safe operation
+          of any aircraft and must become familiar with all available information concerning that flight.
+        </p>
+        <ul>
+          <li>You must carry and consult current, official FAA aeronautical charts or an approved Electronic Flight Bag (EFB) source for primary navigation.</li>
+          <li>Before relying on any enhanced PNG/PDF plate or generated <code>ChartData.zip</code> package, you must independently verify cycle effective dates, NOTAMs, runway/approach changes, minimums, frequencies, missed approach instructions, and obstacles against official FAA publications.</li>
+          <li>You are solely responsible for testing and verifying any exported files or avionics packages on the ground before flight.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>3. Accounts, Downloads &amp; Security</h2>
+        <p>
+          Guests may browse indexed airport plates, preview 4-color tactical enhancements, inspect the 5 A&rsquo;s briefing summary,
+          and preview uploaded plates. Creating a free account and signing in is required to download exported PNG/PDF plates
+          or complete server packages (such as <code>ChartData.zip</code> and <code>.duc</code> files).
+        </p>
+        <p>
+          You agree to provide a valid email address, choose a strong password, and keep your credentials confidential. Server
+          administrative operations (such as triggering full FAA d-TPP cycle downloads or ChartData builds) are restricted to
+          authorized administrators.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>4. Uploaded Plates &amp; Acceptable Use</h2>
+        <p>
+          You retain ownership of any custom chart files you upload for preview or enhancement. You agree not to:
+        </p>
+        <ul>
+          <li>Upload unlawful, malicious, or infringing files, or attempt to exploit document-processing pipelines.</li>
+          <li>Automate bulk scraping, bypass rate limits, circumvent authentication controls, or intentionally overload CPU/storage resources.</li>
+          <li>Attempt unauthorized access to administrative endpoints or other users&rsquo; account data.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>5. Data, Logging &amp; Privacy Summary</h2>
+        <p>
+          We store only the information needed to authenticate your account, remember your optional home airport preference,
+          record download activity for abuse prevention, and process feedback you submit. Uploaded plates are held ephemerally
+          in memory rather than published. For full details, please review our <a href="/privacy">Privacy Policy</a>.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>6. Third-Party Data Sources &amp; Compatibility</h2>
+        <p>
+          Catalog data and base plates originate from public FAA AeroNav digital Terminal Procedures Publications (d-TPP), and
+          <code>ChartData.zip</code> outputs are formatted for compatibility with Dynon SkyView systems. Third-party data availability,
+          schema compatibility, and upstream publication schedules are outside our control and carry no warranty of uninterrupted availability.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>7. Disclaimer of Warranties (&ldquo;AS IS&rdquo;)</h2>
+        <p>
+          THE SERVICE AND ALL ENHANCED PLATES, BRIEFINGS, EXPORTS, AND PACKAGES ARE PROVIDED ON AN &ldquo;AS IS&rdquo; AND
+          &ldquo;AS AVAILABLE&rdquo; BASIS WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING IMPLIED WARRANTIES OF
+          MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, ACCURACY, CURRENCY, NON-INFRINGEMENT, OR AVIONICS COMPATIBILITY.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>8. Limitation of Liability</h2>
+        <p>
+          TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL FAA PLATE ENHANCER OR ITS OPERATORS OR CONTRIBUTORS
+          BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES &mdash; INCLUDING
+          PROPERTY DAMAGE, AIRCRAFT DAMAGE, PERSONAL INJURY, LOSS OF LIFE, REGULATORY ENFORCEMENT, OR LOSS OF DATA &mdash; ARISING
+          OUT OF OR RELATED TO YOUR USE OF OR RELIANCE ON THE SERVICE OR ANY EXPORTED FILE.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>9. Indemnification</h2>
+        <p>
+          You agree to defend, indemnify, and hold harmless FAA Plate Enhancer and its operators from and against any claims,
+          liabilities, damages, losses, and expenses arising out of your use of the Service, any flight operations conducted with
+          reference to exported materials, or your violation of these Terms or applicable aviation regulations.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>10. Changes &amp; Termination</h2>
+        <p>
+          We may update the Service or these Terms from time to time by revising the version and update date above. Continued use
+          of the Service after updated Terms take effect constitutes acceptance of the revised Terms. We may suspend or terminate
+          accounts that violate these Terms or threaten service stability.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>11. Contact &amp; Feedback</h2>
+        <p>
+          Questions, bug reports, or legal inquiries regarding these Terms may be submitted after signing in via
+          <strong>Account Menu &rarr; Profile &amp; Account &rarr; Feedback</strong>.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="legal-footer no-print">
+    <span>FAA Plate Enhancer v{{APP_VERSION}}</span>
+    <span> &bull; </span>
+    <a href="/privacy">Privacy Policy</a>
+    <span> &bull; </span>
+    <a href="/">Return to Plate Enhancer</a>
+  </footer>
+</body>
+</html>

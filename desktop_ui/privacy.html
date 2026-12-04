@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Privacy Policy — FAA Plate Enhancer</title>
+  <link rel="icon" type="image/png" href="/assets/app_icon.png">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    html, body {
+      height: auto;
+      min-height: 100vh;
+      overflow-y: auto;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .legal-shell {
+      width: 100%;
+      max-width: 880px;
+      margin: 24px auto 40px;
+      padding: 0 18px;
+      flex: 1 0 auto;
+    }
+    .legal-card {
+      background-color: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      padding: 28px 32px;
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+    }
+    .legal-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border-color);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .legal-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(0, 215, 245, 0.1);
+      color: var(--cyan);
+      border: 1px solid rgba(0, 215, 245, 0.3);
+    }
+    .legal-summary-banner {
+      background: rgba(0, 215, 245, 0.08);
+      border: 1px solid rgba(0, 215, 245, 0.35);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      margin-bottom: 22px;
+    }
+    .legal-summary-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--cyan);
+      margin-bottom: 6px;
+    }
+    .legal-summary-banner p {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-primary);
+      margin: 0;
+    }
+    .legal-card h1 {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 6px;
+      color: var(--text-primary);
+    }
+    .legal-lead {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 18px;
+      line-height: 1.5;
+    }
+    .legal-section {
+      margin-bottom: 20px;
+    }
+    .legal-section:last-child {
+      margin-bottom: 0;
+    }
+    .legal-section h2 {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--cyan);
+      margin-bottom: 8px;
+    }
+    .legal-section p,
+    .legal-section li {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+    .legal-section p + p {
+      margin-top: 8px;
+    }
+    .legal-section ul {
+      padding-left: 20px;
+      margin-top: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .legal-section code {
+      background: var(--bg-input);
+      border: 1px solid var(--border-color);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+    .legal-section a,
+    .legal-footer a {
+      color: var(--cyan);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .legal-section a:hover,
+    .legal-footer a:hover {
+      text-decoration: underline;
+    }
+    .legal-footer {
+      text-align: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      padding: 0 16px 28px;
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body, .legal-card {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border: none !important;
+        box-shadow: none !important;
+      }
+      .legal-card h1, .legal-section h2, .legal-summary-title { color: #111827 !important; }
+      .legal-section p, .legal-section li, .legal-lead, .legal-summary-banner p { color: #1f2937 !important; }
+      .legal-summary-banner { border: 1px solid #9ca3af !important; background: #f9fafb !important; }
+      .legal-shell { max-width: 100%; margin: 0; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top-nav no-print">
+    <a href="/" class="nav-brand" style="text-decoration:none;">
+      <img src="/assets/app_icon.png" class="brand-logo-img" alt="FAA Plate Enhancer Logo">
+      <span class="brand-title">FAA Plate Enhancer</span>
+      <span class="badge-version">v{{APP_VERSION}}</span>
+    </a>
+    <div class="nav-actions">
+      <a href="/" class="btn btn-secondary btn-sm" style="text-decoration:none;">← Back to Plate Enhancer</a>
+      <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">🖨️ Print</button>
+    </div>
+  </header>
+
+  <main class="legal-shell">
+    <div class="legal-card">
+      <h1>Privacy Policy</h1>
+      <p class="legal-lead">
+        How FAA Plate Enhancer collects, uses, stores, and protects your account, uploaded plate, and technical log information.
+      </p>
+
+      <div class="legal-meta">
+        <div>
+          <strong>Version {{PRIVACY_VERSION}}</strong> &bull; Last Updated: {{PRIVACY_LAST_UPDATED}}
+        </div>
+        <span class="legal-badge">Privacy &amp; Data Protection</span>
+      </div>
+
+      <div class="legal-summary-banner" role="note">
+        <div class="legal-summary-title">Privacy at a Glance</div>
+        <p>
+          FAA Plate Enhancer stores only the account data needed to authenticate downloads, remember your optional home
+          airport, and maintain service security. Uploaded plates are processed ephemerally in memory, there are
+          <strong>no third-party advertising trackers</strong>, and we <strong>never sell</strong> your personal data.
+        </p>
+      </div>
+
+      <section class="legal-section">
+        <h2>1. Overview &amp; Scope</h2>
+        <p>
+          This Privacy Policy explains how FAA Plate Enhancer (&ldquo;Service&rdquo;) collects, uses, stores, and protects
+          information when you browse approach plates, create an account, download exported plates or Dynon packages, or
+          submit feedback.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>2. Information We Collect</h2>
+        <ul>
+          <li><strong>Account Credentials &amp; Terms Record:</strong> Your email address, optional display name, optional 3&ndash;4 character home airport identifier, a salted cryptographic <code>scrypt</code> password hash (plaintext passwords are never stored), account creation and last-login timestamps, and the version and timestamp of the Terms of Service accepted at registration.</li>
+          <li><strong>Download &amp; Feedback Records:</strong> When signed in, download events (item type, filename, timestamp) for exported plates and packages, plus any feedback category and message you submit.</li>
+          <li><strong>Technical Server &amp; Security Logs:</strong> Standard HTTP operational logs (IP address, timestamps, request path, HTTP status code, and authentication or download events) written to rotating log files for rate limiting, abuse prevention, and diagnostics.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>3. Ephemeral Processing of Uploaded Plates</h2>
+        <p>
+          When you upload a custom PDF, PNG, or JPG plate for preview or export, the file is held temporarily in a bounded
+          in-memory LRU cache (maximum 20 recent items) strictly to render enhanced views and serve your export request.
+          Uploaded plate files are not written to permanent user galleries or shared with other users.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>4. How We Use Information</h2>
+        <ul>
+          <li>To authenticate your session and authorize plate (PNG/PDF) and server package (<code>ChartData.zip</code> / <code>.duc</code>) downloads.</li>
+          <li>To personalize your initial airport selection when you configure an optional Home Airport.</li>
+          <li>To enforce rate limits on login, registration, password changes, and feedback submissions.</li>
+          <li>To review and respond to bug reports or feature feedback you submit.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>5. Cookies &amp; Local Storage</h2>
+        <p>
+          FAA Plate Enhancer uses a single functional first-party session cookie (<code>faa_plates_session</code>) marked
+          <code>HttpOnly</code> and <code>SameSite=Lax</code> (and <code>Secure</code> when served over HTTPS in production)
+          to keep you signed in for up to 30 days when &ldquo;Keep me signed in&rdquo; is checked, or 24 hours otherwise.
+          We do not use third-party advertising cookies or behavioral analytics trackers.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>6. External Data Sources</h2>
+        <p>
+          The server fetches official public FAA d-TPP cycle metadata and archives from <code>aeronav.faa.gov</code> (and
+          optional Dynon database listings when configured by an administrator). Your personal account details are never
+          transmitted to those upstream chart servers.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>7. Data Retention &amp; Security</h2>
+        <ul>
+          <li>Passwords are stored exclusively as salted <code>scrypt</code> hashes, and session cookies are signed with HMAC-SHA256.</li>
+          <li>Rotating server log files are capped at 5 MB per file with up to 3 backup files.</li>
+          <li>Account data remains stored while your account is active or until you delete your account.</li>
+        </ul>
+      </section>
+
+      <section class="legal-section">
+        <h2>8. Your Choices &amp; Account Deletion</h2>
+        <p>
+          You can update your Display Name or Home Airport, change your password, or permanently delete your account at any
+          time from inside the app via <strong>Account Menu &rarr; Profile &amp; Account &rarr; Security &amp; Account</strong>.
+          Deleting your account permanently removes your user record and disassociates historical download/feedback records.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>9. Children&rsquo;s Privacy</h2>
+        <p>
+          FAA Plate Enhancer is not directed to children under 13 years of age, and we do not knowingly collect personal
+          information from children under 13.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>10. Changes to This Privacy Policy</h2>
+        <p>
+          We may update this Privacy Policy from time to time to reflect operational or legal updates. When changes are
+          posted, the Version number and Last Updated date above will be revised.
+        </p>
+      </section>
+
+      <section class="legal-section">
+        <h2>11. Contact</h2>
+        <p>
+          Questions or privacy requests may be submitted after signing in through <strong>Profile &amp; Account &rarr; Feedback</strong>.
+          Please also review our <a href="/terms">Terms of Service</a>.
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="legal-footer no-print">
+    <span>FAA Plate Enhancer v{{APP_VERSION}}</span>
+    <span> &bull; </span>
+    <a href="/terms">Terms of Service</a>
+    <span> &bull; </span>
+    <a href="/">Return to Plate Enhancer</a>
+  </footer>
+</body>
+</html>

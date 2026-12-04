@@ -19,6 +19,11 @@ let isPipelinePaused = false;
 let isPipelineRunning = false;
 let isWebMode = false;
 let isAdminUser = true;
+let isAuthenticatedUser = false;
+let currentUser = null;
+let appVersion = "2.0.0";
+let lastArtifactsData = null;
+let toastTimer = null;
 let installedEditions = [];
 let installedDucNames = new Set();
 let availableEditionsList = [];
@@ -41,6 +46,7 @@ window.addEventListener("pywebviewready", async () => {
 // Fallback / Immediate Bootstrap for HTTP Web Mode
 window.addEventListener("DOMContentLoaded", () => {
   initUploadAndDragDrop();
+  initAuthAndProfileUI();
   if (window.location.protocol === "http:" || window.location.protocol === "https:") {
     if (!window.pywebview) {
       bootstrapWebMode();
@@ -218,6 +224,13 @@ function applyAdminControlState() {
   const disabled = isWebMode && !isAdminUser;
   if (banner) {
     banner.classList.toggle("hidden", !disabled);
+    if (disabled) {
+      if (!isAuthenticatedUser) {
+        banner.innerHTML = '🔒 Server downloads and builds are restricted to administrators. Sign in to download existing packages or <button type="button" class="btn btn-secondary btn-sm" style="margin-left:8px;" onclick="openAuthModal(\'login\')">Sign In</button>';
+      } else {
+        banner.textContent = "🔒 Server downloads and builds are restricted to administrators. You can still browse all plates and download existing packages below.";
+      }
+    }
   }
   if (disabled) {
     setPipelineActionButtonsEnabled(false);
@@ -235,6 +248,9 @@ function onAppInitialized(data) {
     if (genHeading) genHeading.textContent = "⚡ 2. Dynon Avionics SkyView Package Generator";
   }
 
+  if (data.app_version) {
+    appVersion = String(data.app_version);
+  }
   if (data.chartdata_workers) {
     serverChartdataWorkers = Number(data.chartdata_workers) || 2;
   }
@@ -243,6 +259,8 @@ function onAppInitialized(data) {
     ((data.artifacts && data.artifacts.duc_files) || []).map(d => d.name)
   );
   isAdminUser = data.is_admin !== false;
+  isAuthenticatedUser = Boolean(data.authenticated);
+  currentUser = data.user || null;
 
   // Update cycle badge
   const cycleBadge = document.getElementById("cycle-badge");
@@ -277,10 +295,12 @@ function onAppInitialized(data) {
   }
 
   if (isWebMode) {
-    applyAdminControlState();
     if (data.artifacts) {
+      lastArtifactsData = data.artifacts;
       renderWebArtifacts(data.artifacts);
     }
+    updateAuthUI();
+    applyAdminControlState();
     if (data.pipeline && data.pipeline.running) {
       showRunningProgressCard(data.pipeline);
       startPipelinePolling();
@@ -472,14 +492,28 @@ function navigatePlate(delta) {
   }
 }
 
-// Global Keyboard Navigation (Arrow Keys)
+// Global Keyboard Navigation (Arrow Keys & Modal Escape)
 window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeUserMenu();
+    closeAuthModal();
+    closeProfileModal();
+    return;
+  }
+
+  const authModal = document.getElementById("auth-modal");
+  const profileModal = document.getElementById("profile-modal");
+  if ((authModal && !authModal.classList.contains("hidden")) ||
+      (profileModal && !profileModal.classList.contains("hidden"))) {
+    return;
+  }
+
   const viewerTab = document.getElementById("view-viewer");
   if (!viewerTab || !viewerTab.classList.contains("active")) return;
 
   // Don't intercept when user is typing in an input field or textarea
   const tag = (e.target.tagName || "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || e.target.isContentEditable) return;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target.isContentEditable) return;
 
   if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "PageDown") {
     e.preventDefault();
@@ -698,6 +732,10 @@ function formatMarkdown(md) {
 
 // Export Current Plate
 async function exportCurrentPlate(format) {
+  if (isWebMode && !isAuthenticatedUser) {
+    openAuthModal("login", "Sign in or create a free account to download enhanced PNG and PDF plates.");
+    return;
+  }
   if (!currentPlatePath && !currentUploadId) return;
   const colors = getEnabledColors();
   const chartCode = currentChart ? currentChart.chart_code : null;
@@ -724,6 +762,14 @@ async function exportCurrentPlate(format) {
           chart_code: chartCode,
         }),
       });
+      if (resp.status === 401) {
+        isAuthenticatedUser = false;
+        currentUser = null;
+        updateAuthUI();
+        if (btn) btn.innerHTML = origText;
+        openAuthModal("login", "Please sign in to download enhanced PNG and PDF plates.");
+        return;
+      }
       if (!resp.ok) {
         const errText = await resp.text();
         throw new Error(errText || `Export failed (${resp.status})`);
@@ -1181,6 +1227,7 @@ function startPipelinePolling() {
         if (state.artifacts) {
           installedEditions = state.artifacts.installed_editions || installedEditions;
           installedDucNames = new Set((state.artifacts.duc_files || []).map(d => d.name));
+          lastArtifactsData = state.artifacts;
           refreshServerOptionBadges();
           renderWebArtifacts(state.artifacts);
         }
@@ -1222,17 +1269,21 @@ async function refreshWebArtifacts() {
 function renderWebArtifacts(artifacts) {
   const container = document.getElementById("web-artifacts-content");
   if (!container || !artifacts) return;
+  lastArtifactsData = artifacts;
 
   const rows = [];
   const cd = artifacts.chartdata;
   if (cd && cd.available) {
+    const actionBtn = isAuthenticatedUser
+      ? `<a class="btn btn-primary btn-sm artifact-link" href="${escapeHtml(cd.download_url)}" download="ChartData.zip">⬇️ Download ChartData.zip</a>`
+      : `<button type="button" class="btn btn-primary btn-sm btn-locked artifact-link" onclick="openAuthModal('login', 'Sign in or create a free account to download the complete Dynon ChartData.zip package.')">🔒 Sign In to Download ChartData.zip</button>`;
     rows.push(`
       <div class="artifact-row">
         <div class="artifact-info">
           <div class="artifact-name">📦 ChartData.zip (Dynon SkyView Package)</div>
           <div class="artifact-meta">${cd.plate_count.toLocaleString()} indexed plates • Plates.sqlite (${formatBytes(cd.db_size_bytes)})</div>
         </div>
-        <a class="btn btn-primary btn-sm artifact-link" href="${escapeHtml(cd.download_url)}" download="ChartData.zip">⬇️ Download ChartData.zip</a>
+        ${actionBtn}
       </div>
     `);
   } else {
@@ -1247,6 +1298,516 @@ function renderWebArtifacts(artifacts) {
   }
 
   container.innerHTML = rows.join("");
+}
+
+// ==========================================================================
+// Web Mode Authentication, Account Menu, Profile & Feedback
+// ==========================================================================
+function showToast(message) {
+  const toast = document.getElementById("app-toast");
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.add("hidden");
+  }, 3200);
+}
+
+function setMsgBox(elId, text) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (text) {
+    el.textContent = text;
+    el.classList.remove("hidden");
+  } else {
+    el.textContent = "";
+    el.classList.add("hidden");
+  }
+}
+
+function formatDateShort(iso) {
+  if (!iso) return "—";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  } catch {
+    return "—";
+  }
+}
+
+function closeUserMenu() {
+  const menu = document.getElementById("user-account-menu");
+  const btn = document.getElementById("btn-auth-open");
+  if (menu) menu.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+function updateAuthUI() {
+  if (!isWebMode) return;
+
+  const verText = `v${appVersion}`;
+  const verBadge = document.getElementById("app-version-badge");
+  const footerVer = document.getElementById("footer-version");
+  const profileVer = document.getElementById("profile-version-pill");
+  if (verBadge) verBadge.textContent = verText;
+  if (footerVer) footerVer.textContent = verText;
+  if (profileVer) profileVer.textContent = verText;
+
+  const authBtn = document.getElementById("btn-auth-open");
+  const menuEmail = document.getElementById("user-menu-email");
+  const menuRole = document.getElementById("user-menu-role");
+
+  if (authBtn) {
+    if (isAuthenticatedUser && currentUser) {
+      const label = currentUser.displayName || (currentUser.email || "").split("@")[0] || "Account";
+      authBtn.textContent = `👤 ${label} ▾`;
+      authBtn.className = "btn btn-secondary btn-sm";
+      authBtn.title = `Signed in as ${currentUser.email}`;
+    } else {
+      authBtn.textContent = "Sign In";
+      authBtn.className = "btn btn-primary btn-sm";
+      authBtn.title = "Sign in or create a free account to download plates and packages";
+    }
+  }
+
+  if (menuEmail) {
+    menuEmail.textContent = (isAuthenticatedUser && currentUser) ? currentUser.email : "";
+  }
+  if (menuRole) {
+    menuRole.classList.toggle("hidden", !(isAuthenticatedUser && isAdminUser));
+  }
+  if (!isAuthenticatedUser) {
+    closeUserMenu();
+  }
+
+  const pngBtn = document.getElementById("btn-save-png");
+  const pdfBtn = document.getElementById("btn-save-pdf");
+  if (pngBtn) {
+    pngBtn.textContent = isAuthenticatedUser ? "⬇️ PNG" : "🔒 PNG";
+    pngBtn.title = isAuthenticatedUser ? "Save Enhanced PNG" : "Sign in to download Enhanced PNG";
+    pngBtn.classList.toggle("btn-locked", !isAuthenticatedUser);
+  }
+  if (pdfBtn) {
+    pdfBtn.textContent = isAuthenticatedUser ? "⬇️ PDF" : "🔒 PDF";
+    pdfBtn.title = isAuthenticatedUser ? "Save Enhanced Vector PDF" : "Sign in to download Enhanced Vector PDF";
+    pdfBtn.classList.toggle("btn-locked", !isAuthenticatedUser);
+  }
+
+  if (lastArtifactsData) {
+    renderWebArtifacts(lastArtifactsData);
+  }
+}
+
+function switchAuthTab(mode) {
+  const isReg = mode === "register";
+  const tabLogin = document.getElementById("auth-tab-login");
+  const tabReg = document.getElementById("auth-tab-register");
+  const formLogin = document.getElementById("auth-login-form");
+  const formReg = document.getElementById("auth-register-form");
+  if (tabLogin) {
+    tabLogin.classList.toggle("active", !isReg);
+    tabLogin.setAttribute("aria-selected", String(!isReg));
+  }
+  if (tabReg) {
+    tabReg.classList.toggle("active", isReg);
+    tabReg.setAttribute("aria-selected", String(isReg));
+  }
+  if (formLogin) formLogin.classList.toggle("hidden", isReg);
+  if (formReg) formReg.classList.toggle("hidden", !isReg);
+  setMsgBox("auth-login-error", "");
+  setMsgBox("auth-reg-error", "");
+}
+
+function openAuthModal(mode = "login", contextReason = "") {
+  const modal = document.getElementById("auth-modal");
+  if (!modal) return;
+  closeUserMenu();
+  switchAuthTab(mode);
+  const banner = document.getElementById("auth-context-banner");
+  if (banner) {
+    if (contextReason) {
+      banner.textContent = contextReason;
+      banner.classList.remove("hidden");
+    } else {
+      banner.textContent = "";
+      banner.classList.add("hidden");
+    }
+  }
+  modal.classList.remove("hidden");
+  const focusEl = document.getElementById(mode === "register" ? "auth-reg-email" : "auth-login-email");
+  if (focusEl) setTimeout(() => focusEl.focus(), 20);
+}
+
+function closeAuthModal() {
+  const modal = document.getElementById("auth-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+function switchProfileTab(tab) {
+  const current = (tab === "security" || tab === "feedback") ? tab : "overview";
+  const mapping = [
+    ["overview", "profile-tab-overview", "profile-pane-overview"],
+    ["security", "profile-tab-security", "profile-pane-security"],
+    ["feedback", "profile-tab-feedback", "profile-pane-feedback"],
+  ];
+  mapping.forEach(([key, tabId, paneId]) => {
+    const t = document.getElementById(tabId);
+    const p = document.getElementById(paneId);
+    const active = key === current;
+    if (t) {
+      t.classList.toggle("active", active);
+      t.setAttribute("aria-selected", String(active));
+    }
+    if (p) p.classList.toggle("hidden", !active);
+  });
+}
+
+async function openProfileModal(tab = "overview") {
+  if (!isAuthenticatedUser) {
+    openAuthModal("login", "Sign in to view your profile, preferences, or send feedback.");
+    return;
+  }
+  closeUserMenu();
+  const modal = document.getElementById("profile-modal");
+  if (!modal) return;
+  switchProfileTab(tab);
+  setMsgBox("profile-update-msg", "");
+  setMsgBox("profile-update-err", "");
+  setMsgBox("profile-pw-msg", "");
+  setMsgBox("profile-pw-err", "");
+  setMsgBox("profile-delete-err", "");
+  setMsgBox("profile-feedback-msg", "");
+  setMsgBox("profile-feedback-err", "");
+  modal.classList.remove("hidden");
+
+  try {
+    const resp = await fetch("/api/account/profile");
+    if (resp.status === 401) {
+      closeProfileModal();
+      isAuthenticatedUser = false;
+      currentUser = null;
+      updateAuthUI();
+      openAuthModal("login");
+      return;
+    }
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const u = data.user || {};
+    const stats = data.stats || {};
+    currentUser = u;
+
+    const emailEl = document.getElementById("profile-email-val");
+    const roleEl = document.getElementById("profile-role-val");
+    const createdEl = document.getElementById("profile-created-val");
+    const lastEl = document.getElementById("profile-last-login-val");
+    const dlEl = document.getElementById("profile-downloads-val");
+    const nameInput = document.getElementById("profile-display-name");
+    const aptInput = document.getElementById("profile-home-airport");
+
+    if (emailEl) emailEl.textContent = u.email || "—";
+    if (roleEl) roleEl.textContent = stats.isAdmin ? "Administrator" : "Pilot Account";
+    if (createdEl) createdEl.textContent = formatDateShort(u.createdAt);
+    if (lastEl) lastEl.textContent = formatDateShort(u.lastLoginAt);
+    if (dlEl) dlEl.textContent = String(stats.downloadCount ?? 0);
+    if (nameInput) nameInput.value = u.displayName || "";
+    if (aptInput) aptInput.value = u.homeAirport || "";
+  } catch (err) {
+    console.error("Failed to fetch account profile:", err);
+  }
+}
+
+function closeProfileModal() {
+  const modal = document.getElementById("profile-modal");
+  if (modal) modal.classList.add("hidden");
+}
+
+async function handleSignOut() {
+  closeUserMenu();
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } catch (err) {
+    console.error("Sign out failed:", err);
+  }
+  isAuthenticatedUser = false;
+  currentUser = null;
+  try {
+    const initResp = await fetch("/api/init");
+    if (initResp.ok) {
+      const initData = await initResp.json();
+      isAdminUser = initData.is_admin !== false;
+    }
+  } catch {
+    isAdminUser = false;
+  }
+  updateAuthUI();
+  applyAdminControlState();
+  showToast("Signed out.");
+}
+
+function initAuthAndProfileUI() {
+  const authBtn = document.getElementById("btn-auth-open");
+  const userMenu = document.getElementById("user-account-menu");
+  if (authBtn) {
+    authBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!isAuthenticatedUser) {
+        openAuthModal("login");
+        return;
+      }
+      if (userMenu) {
+        const willShow = userMenu.classList.contains("hidden");
+        userMenu.classList.toggle("hidden", !willShow);
+        authBtn.setAttribute("aria-expanded", String(willShow));
+      }
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const wrap = document.getElementById("user-menu-wrap");
+    if (wrap && !wrap.contains(e.target)) {
+      closeUserMenu();
+    }
+  });
+
+  document.getElementById("user-menu-profile-btn")?.addEventListener("click", () => openProfileModal("overview"));
+  document.getElementById("user-menu-feedback-btn")?.addEventListener("click", () => openProfileModal("feedback"));
+  document.getElementById("footer-feedback-btn")?.addEventListener("click", () => openProfileModal("feedback"));
+  document.getElementById("user-menu-signout-btn")?.addEventListener("click", handleSignOut);
+
+  document.getElementById("auth-tab-login")?.addEventListener("click", () => switchAuthTab("login"));
+  document.getElementById("auth-tab-register")?.addEventListener("click", () => switchAuthTab("register"));
+  document.getElementById("close-auth-modal-btn")?.addEventListener("click", closeAuthModal);
+  document.querySelectorAll(".auth-cancel-btn").forEach(btn => {
+    btn.addEventListener("click", closeAuthModal);
+  });
+  document.getElementById("auth-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "auth-modal") closeAuthModal();
+  });
+
+  document.getElementById("close-profile-modal-btn")?.addEventListener("click", closeProfileModal);
+  document.getElementById("profile-modal")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "profile-modal") closeProfileModal();
+  });
+  document.getElementById("profile-tab-overview")?.addEventListener("click", () => switchProfileTab("overview"));
+  document.getElementById("profile-tab-security")?.addEventListener("click", () => switchProfileTab("security"));
+  document.getElementById("profile-tab-feedback")?.addEventListener("click", () => switchProfileTab("feedback"));
+
+  // Login submit
+  document.getElementById("auth-login-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("auth-login-error", "");
+    const email = (document.getElementById("auth-login-email")?.value || "").trim();
+    const password = document.getElementById("auth-login-password")?.value || "";
+    const rememberMe = Boolean(document.getElementById("auth-login-remember")?.checked);
+    const submitBtn = document.getElementById("auth-login-submit");
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, rememberMe }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("auth-login-error", data.detail || "Sign in failed.");
+        return;
+      }
+      isAuthenticatedUser = true;
+      currentUser = data.user || null;
+      isAdminUser = Boolean(data.is_admin);
+      document.getElementById("auth-login-password").value = "";
+      closeAuthModal();
+      updateAuthUI();
+      applyAdminControlState();
+      showToast(`Signed in as ${currentUser?.displayName || currentUser?.email || email}`);
+    } catch (err) {
+      setMsgBox("auth-login-error", err.message || "Network error during sign in.");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  // Register submit
+  document.getElementById("auth-register-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("auth-reg-error", "");
+    const displayName = (document.getElementById("auth-reg-name")?.value || "").trim();
+    const homeAirport = (document.getElementById("auth-reg-airport")?.value || "").trim().toUpperCase();
+    const email = (document.getElementById("auth-reg-email")?.value || "").trim();
+    const password = document.getElementById("auth-reg-password")?.value || "";
+    const confirm = document.getElementById("auth-reg-confirm")?.value || "";
+    const termsAccepted = Boolean(document.getElementById("auth-reg-terms")?.checked);
+
+    if (password !== confirm) {
+      setMsgBox("auth-reg-error", "Passwords do not match.");
+      return;
+    }
+    if (!termsAccepted) {
+      setMsgBox("auth-reg-error", "Please accept the Terms & Conditions and Privacy Policy.");
+      return;
+    }
+
+    const submitBtn = document.getElementById("auth-reg-submit");
+    if (submitBtn) submitBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          displayName,
+          homeAirport,
+          email,
+          password,
+          rememberMe: true,
+          termsAccepted: true,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("auth-reg-error", data.detail || "Could not create account.");
+        return;
+      }
+      isAuthenticatedUser = true;
+      currentUser = data.user || null;
+      isAdminUser = Boolean(data.is_admin);
+      document.getElementById("auth-reg-password").value = "";
+      document.getElementById("auth-reg-confirm").value = "";
+      closeAuthModal();
+      updateAuthUI();
+      applyAdminControlState();
+      showToast("Account created! Downloads are now enabled.");
+    } catch (err) {
+      setMsgBox("auth-reg-error", err.message || "Network error during registration.");
+    } finally {
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  });
+
+  // Profile update
+  document.getElementById("profile-update-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("profile-update-msg", "");
+    setMsgBox("profile-update-err", "");
+    const displayName = (document.getElementById("profile-display-name")?.value || "").trim();
+    const homeAirport = (document.getElementById("profile-home-airport")?.value || "").trim().toUpperCase();
+
+    try {
+      const resp = await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ displayName, homeAirport }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("profile-update-err", data.detail || "Could not update profile.");
+        return;
+      }
+      currentUser = data.user || currentUser;
+      updateAuthUI();
+      setMsgBox("profile-update-msg", "Profile updated.");
+    } catch (err) {
+      setMsgBox("profile-update-err", err.message || "Network error.");
+    }
+  });
+
+  // Change password
+  document.getElementById("profile-password-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("profile-pw-msg", "");
+    setMsgBox("profile-pw-err", "");
+    const currentPassword = document.getElementById("profile-current-pw")?.value || "";
+    const newPassword = document.getElementById("profile-new-pw")?.value || "";
+    const confirm = document.getElementById("profile-confirm-pw")?.value || "";
+    if (newPassword !== confirm) {
+      setMsgBox("profile-pw-err", "New passwords do not match.");
+      return;
+    }
+
+    try {
+      const resp = await fetch("/api/account/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("profile-pw-err", data.detail || "Could not update password.");
+        return;
+      }
+      document.getElementById("profile-current-pw").value = "";
+      document.getElementById("profile-new-pw").value = "";
+      document.getElementById("profile-confirm-pw").value = "";
+      setMsgBox("profile-pw-msg", "Password updated successfully.");
+    } catch (err) {
+      setMsgBox("profile-pw-err", err.message || "Network error.");
+    }
+  });
+
+  // Delete account
+  document.getElementById("profile-delete-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("profile-delete-err", "");
+    const currentPassword = document.getElementById("profile-delete-pw")?.value || "";
+    const confirm = (document.getElementById("profile-delete-confirm")?.value || "").trim();
+
+    try {
+      const resp = await fetch("/api/account", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, confirm }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("profile-delete-err", data.detail || "Could not delete account.");
+        return;
+      }
+      document.getElementById("profile-delete-pw").value = "";
+      document.getElementById("profile-delete-confirm").value = "";
+      closeProfileModal();
+      isAuthenticatedUser = false;
+      currentUser = null;
+      isAdminUser = false;
+      updateAuthUI();
+      applyAdminControlState();
+      showToast("Your account has been permanently deleted.");
+    } catch (err) {
+      setMsgBox("profile-delete-err", err.message || "Network error.");
+    }
+  });
+
+  // Feedback submit
+  document.getElementById("profile-feedback-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    setMsgBox("profile-feedback-msg", "");
+    setMsgBox("profile-feedback-err", "");
+    const category = document.getElementById("profile-feedback-category")?.value || "general";
+    const message = (document.getElementById("profile-feedback-message")?.value || "").trim();
+    if (!message) {
+      setMsgBox("profile-feedback-err", "Please enter your feedback message.");
+      return;
+    }
+
+    try {
+      const resp = await fetch("/api/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ category, message }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setMsgBox("profile-feedback-err", data.detail || "Could not submit feedback.");
+        return;
+      }
+      document.getElementById("profile-feedback-message").value = "";
+      setMsgBox("profile-feedback-msg", "Thank you — your feedback was submitted.");
+    } catch (err) {
+      setMsgBox("profile-feedback-err", err.message || "Network error.");
+    }
+  });
 }
 
 // Real-Time Callback from Python to JS

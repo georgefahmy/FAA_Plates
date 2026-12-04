@@ -13,6 +13,7 @@
     <div class="nav-brand">
       <img src="assets/app_icon.png" class="brand-logo-img" alt="Logo">
       <span class="brand-title">FAA Plate Enhancer</span>
+      <span id="app-version-badge" class="badge-version web-only-field">v{{APP_VERSION}}</span>
       <span id="cycle-badge" class="badge-cycle">Cycle --</span>
     </div>
 
@@ -36,6 +37,24 @@
       <button id="btn-save-pdf" class="btn btn-primary btn-sm" onclick="exportCurrentPlate('pdf')" title="Save Enhanced Vector PDF">
         ⬇️ PDF
       </button>
+      <div id="user-menu-wrap" class="user-menu-wrap web-only-field">
+        <button id="btn-auth-open" type="button" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="false" title="Sign in or create an account to download plates and ChartData packages">
+          Sign In
+        </button>
+        <div id="user-account-menu" class="user-menu hidden" role="menu">
+          <div class="user-menu-header">
+            <span id="user-menu-email" class="user-menu-email"></span>
+            <span id="user-menu-role" class="user-role-pill hidden">Admin</span>
+          </div>
+          <button id="user-menu-profile-btn" type="button" class="user-menu-item" role="menuitem">👤 Profile &amp; Account…</button>
+          <button id="user-menu-feedback-btn" type="button" class="user-menu-item" role="menuitem">💬 Send Feedback…</button>
+          <div class="user-menu-divider"></div>
+          <a href="/privacy" target="_blank" rel="noopener" class="user-menu-item" role="menuitem">🔒 Privacy Policy</a>
+          <a href="/terms" target="_blank" rel="noopener" class="user-menu-item" role="menuitem">📄 Terms &amp; Conditions</a>
+          <div class="user-menu-divider"></div>
+          <button id="user-menu-signout-btn" type="button" class="user-menu-item danger" role="menuitem">Sign Out</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -333,6 +352,219 @@
     </section>
 
   </main>
+
+  <footer id="web-footer" class="web-footer web-only-field">
+    <span class="web-footer-disclaimer">⚠️ Supplemental briefing aid only &mdash; not for primary IFR navigation (14 CFR &sect; 91.3)</span>
+    <span class="web-footer-links">
+      <a href="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</a>
+      <span aria-hidden="true">&bull;</span>
+      <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>
+      <span aria-hidden="true">&bull;</span>
+      <button id="footer-feedback-btn" type="button" class="footer-link-btn">Feedback</button>
+      <span aria-hidden="true">&bull;</span>
+      <span id="footer-version">v{{APP_VERSION}}</span>
+    </span>
+  </footer>
+
+  <!-- AUTH MODAL (SIGN IN / CREATE ACCOUNT) -->
+  <div id="auth-modal" class="modal-backdrop hidden web-only-field" role="dialog" aria-modal="true" aria-labelledby="auth-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="auth-modal-title">Account Access</h2>
+        <button id="close-auth-modal-btn" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button id="auth-tab-login" type="button" class="modal-tab active" role="tab" aria-selected="true">Sign In</button>
+        <button id="auth-tab-register" type="button" class="modal-tab" role="tab" aria-selected="false">Create Account</button>
+      </div>
+      <div id="auth-context-banner" class="auth-context-banner hidden"></div>
+
+      <form id="auth-login-form" class="modal-body">
+        <label class="modal-field">
+          <span>Email</span>
+          <input id="auth-login-email" type="email" class="input-text" placeholder="pilot@example.com" required autocomplete="email">
+        </label>
+        <label class="modal-field">
+          <span>Password</span>
+          <input id="auth-login-password" type="password" class="input-text" required autocomplete="current-password">
+        </label>
+        <label class="checkbox-row">
+          <input id="auth-login-remember" type="checkbox" checked>
+          <span>Keep me signed in for 30 days</span>
+        </label>
+        <div id="auth-login-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary auth-cancel-btn">Cancel</button>
+          <button id="auth-login-submit" type="submit" class="btn btn-primary">Sign In</button>
+        </div>
+      </form>
+
+      <form id="auth-register-form" class="modal-body hidden">
+        <div class="modal-grid-2">
+          <label class="modal-field">
+            <span>Display Name (Optional)</span>
+            <input id="auth-reg-name" type="text" class="input-text" placeholder="e.g., Alex Morgan" maxlength="80" autocomplete="name">
+          </label>
+          <label class="modal-field">
+            <span>Home Airport (Optional)</span>
+            <input id="auth-reg-airport" type="text" class="input-text" placeholder="e.g., E16 or KSJC" maxlength="4" style="text-transform:uppercase;">
+          </label>
+        </div>
+        <label class="modal-field">
+          <span>Email</span>
+          <input id="auth-reg-email" type="email" class="input-text" placeholder="pilot@example.com" required autocomplete="email">
+        </label>
+        <label class="modal-field">
+          <span>Password</span>
+          <input id="auth-reg-password" type="password" class="input-text" required autocomplete="new-password">
+          <span class="field-hint">Min 8 chars with uppercase, lowercase, number, and symbol (!@#$...).</span>
+        </label>
+        <label class="modal-field">
+          <span>Confirm Password</span>
+          <input id="auth-reg-confirm" type="password" class="input-text" required autocomplete="new-password">
+        </label>
+        <label class="checkbox-row">
+          <input id="auth-reg-terms" type="checkbox">
+          <span>I accept the <a href="/terms" target="_blank" rel="noopener">Terms &amp; Conditions</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a></span>
+        </label>
+        <div id="auth-reg-error" class="form-error hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary auth-cancel-btn">Cancel</button>
+          <button id="auth-reg-submit" type="submit" class="btn btn-primary">Create Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PROFILE & ACCOUNT MODAL -->
+  <div id="profile-modal" class="modal-backdrop hidden web-only-field" role="dialog" aria-modal="true" aria-labelledby="profile-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h2 id="profile-modal-title">Profile &amp; Account</h2>
+        <button id="close-profile-modal-btn" type="button" class="btn-icon" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-tabs" role="tablist">
+        <button id="profile-tab-overview" type="button" class="modal-tab active" role="tab" aria-selected="true">Profile</button>
+        <button id="profile-tab-security" type="button" class="modal-tab" role="tab" aria-selected="false">Security &amp; Account</button>
+        <button id="profile-tab-feedback" type="button" class="modal-tab" role="tab" aria-selected="false">Feedback</button>
+      </div>
+
+      <div id="profile-pane-overview" class="modal-body">
+        <div class="profile-stats-grid">
+          <div class="profile-stat">
+            <span class="profile-stat-label">Email</span>
+            <span id="profile-email-val" class="profile-stat-val">—</span>
+          </div>
+          <div class="profile-stat">
+            <span class="profile-stat-label">Role</span>
+            <span id="profile-role-val" class="profile-stat-val">—</span>
+          </div>
+          <div class="profile-stat">
+            <span class="profile-stat-label">Member Since</span>
+            <span id="profile-created-val" class="profile-stat-val">—</span>
+          </div>
+          <div class="profile-stat">
+            <span class="profile-stat-label">Last Sign-In</span>
+            <span id="profile-last-login-val" class="profile-stat-val">—</span>
+          </div>
+          <div class="profile-stat">
+            <span class="profile-stat-label">Downloads</span>
+            <span id="profile-downloads-val" class="profile-stat-val">0</span>
+          </div>
+        </div>
+
+        <form id="profile-update-form" class="modal-form-stack">
+          <div class="modal-grid-2">
+            <label class="modal-field">
+              <span>Display Name</span>
+              <input id="profile-display-name" type="text" class="input-text" maxlength="80" placeholder="Your name in the top bar">
+            </label>
+            <label class="modal-field">
+              <span>Default Home Airport</span>
+              <input id="profile-home-airport" type="text" class="input-text" maxlength="4" placeholder="e.g., E16 or KSJC" style="text-transform:uppercase;">
+            </label>
+          </div>
+          <div id="profile-update-msg" class="form-success hidden"></div>
+          <div id="profile-update-err" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Save Profile</button>
+          </div>
+        </form>
+
+        <div class="profile-links-row">
+          <a href="/privacy" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="text-decoration:none;">🔒 Privacy Policy</a>
+          <a href="/terms" target="_blank" rel="noopener" class="btn btn-secondary btn-sm" style="text-decoration:none;">📄 Terms &amp; Conditions</a>
+          <span id="profile-version-pill" class="badge-version">v{{APP_VERSION}}</span>
+        </div>
+      </div>
+
+      <div id="profile-pane-security" class="modal-body hidden">
+        <form id="profile-password-form" class="modal-form-stack">
+          <div class="modal-section-heading">Change Password</div>
+          <label class="modal-field">
+            <span>Current Password</span>
+            <input id="profile-current-pw" type="password" class="input-text" autocomplete="current-password" required>
+          </label>
+          <label class="modal-field">
+            <span>New Password</span>
+            <input id="profile-new-pw" type="password" class="input-text" autocomplete="new-password" minlength="8" required>
+            <span class="field-hint">Min 8 chars, uppercase, lowercase, number, and symbol.</span>
+          </label>
+          <label class="modal-field">
+            <span>Confirm New Password</span>
+            <input id="profile-confirm-pw" type="password" class="input-text" autocomplete="new-password" minlength="8" required>
+          </label>
+          <div id="profile-pw-msg" class="form-success hidden"></div>
+          <div id="profile-pw-err" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+          </div>
+        </form>
+
+        <form id="profile-delete-form" class="danger-box">
+          <div class="modal-section-heading danger-text">Delete Account</div>
+          <p class="field-hint">Permanently delete your account. This action cannot be undone.</p>
+          <label class="modal-field">
+            <span>Current Password</span>
+            <input id="profile-delete-pw" type="password" class="input-text" autocomplete="current-password" required>
+          </label>
+          <label class="modal-field">
+            <span>Type <code>DELETE</code> to confirm</span>
+            <input id="profile-delete-confirm" type="text" class="input-text" placeholder="DELETE" autocomplete="off" required>
+          </label>
+          <div id="profile-delete-err" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-danger btn-sm">Delete My Account</button>
+          </div>
+        </form>
+      </div>
+
+      <div id="profile-pane-feedback" class="modal-body hidden">
+        <form id="profile-feedback-form" class="modal-form-stack">
+          <label class="modal-field">
+            <span>Category</span>
+            <select id="profile-feedback-category" class="select-input">
+              <option value="general">General Feedback</option>
+              <option value="feature">Feature Request</option>
+              <option value="bug">Bug Report</option>
+              <option value="support">Account / Support</option>
+            </select>
+          </label>
+          <label class="modal-field">
+            <span>Message</span>
+            <textarea id="profile-feedback-message" class="input-textarea" rows="5" maxlength="2000" placeholder="Share ideas, issues, or plate feedback..." required></textarea>
+          </label>
+          <div id="profile-feedback-msg" class="form-success hidden"></div>
+          <div id="profile-feedback-err" class="form-error hidden"></div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Submit Feedback</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-toast" class="app-toast hidden web-only-field" role="status" aria-live="polite"></div>
 
   <script src="app.js"></script>
 </body>
