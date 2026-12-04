@@ -1291,6 +1291,9 @@ function renderWebArtifacts(artifacts) {
   const rows = [];
   const cd = artifacts.chartdata;
   if (cd && cd.available) {
+    const zipDetail = cd.zip_ready && cd.zip_size_bytes > 0
+      ? ` • Archive ready (${formatBytes(cd.zip_size_bytes)})`
+      : "";
     const actionBtn = isAuthenticatedUser
       ? `<a class="btn btn-primary btn-sm artifact-link" href="${escapeHtml(cd.download_url)}" download="ChartData.zip">⬇️ Download ChartData.zip</a>`
       : `<button type="button" class="btn btn-primary btn-sm btn-locked artifact-link" onclick="openAuthModal('login', 'Sign in or create a free account to download the complete Dynon ChartData.zip package.')">🔒 Sign In to Download ChartData.zip</button>`;
@@ -1298,7 +1301,7 @@ function renderWebArtifacts(artifacts) {
       <div class="artifact-row">
         <div class="artifact-info">
           <div class="artifact-name">📦 ChartData.zip (Dynon SkyView Package)</div>
-          <div class="artifact-meta">${cd.plate_count.toLocaleString()} indexed plates • Plates.sqlite (${formatBytes(cd.db_size_bytes)})</div>
+          <div class="artifact-meta">${cd.plate_count.toLocaleString()} indexed plates • Plates.sqlite (${formatBytes(cd.db_size_bytes)})${zipDetail}</div>
         </div>
         ${actionBtn}
       </div>
@@ -1314,7 +1317,54 @@ function renderWebArtifacts(artifacts) {
     `);
   }
 
+  const se = artifacts.shared_export;
+  if (se && se.enabled) {
+    const label = escapeHtml(se.label || "Shared Drive");
+    const statusMeta = se.synced
+      ? `Synced to ${label} (${formatBytes(se.size_bytes)}) • Updated ${formatDateShort(se.modified_iso)}`
+      : `Not synced to ${label} yet`;
+    const syncBtn = (isAuthenticatedUser && isAdminUser && cd && cd.available)
+      ? `<button type="button" class="btn btn-secondary btn-sm artifact-link" onclick="syncChartDataToShared(this)">📤 Sync Now</button>`
+      : "";
+    rows.push(`
+      <div class="artifact-row">
+        <div class="artifact-info">
+          <div class="artifact-name">💾 ${label} Shared Drive (${escapeHtml(se.filename || "ChartData.zip")})</div>
+          <div class="artifact-meta">${statusMeta}</div>
+        </div>
+        ${syncBtn}
+      </div>
+    `);
+  }
+
   container.innerHTML = rows.join("");
+}
+
+async function syncChartDataToShared(btn) {
+  if (!isWebMode || !isAdminUser) return;
+  const origText = btn ? btn.innerHTML : "";
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = "⏳ Syncing...";
+  }
+  try {
+    const resp = await fetch("/api/artifacts/sync-shared", { method: "POST" });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || `Sync failed (${resp.status})`);
+    }
+    if (data.artifacts) {
+      renderWebArtifacts(data.artifacts);
+    }
+    showToast(`Synced ChartData.zip to ${(data.shared_export && data.shared_export.label) || "Shared Drive"}.`);
+  } catch (err) {
+    console.error("Shared drive sync failed:", err);
+    showToast(`Sync failed: ${err.message || err}`);
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origText;
+    }
+  }
 }
 
 // ==========================================================================

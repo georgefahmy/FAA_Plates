@@ -587,6 +587,55 @@ def test_mp_pipeline_controller_pause_resume_stop():
     assert ctrl.check_point() is False
 
 
+def test_shared_drive_sync_endpoint_and_artifacts(client: TestClient, tmp_path, monkeypatch):
+    monkeypatch.setenv("ENFORCE_ADMIN_AUTH", "true")
+    monkeypatch.setenv("ADMIN_EMAILS", "adminpilot@example.com")
+
+    fake_out = tmp_path / "ChartData"
+    plates_dir = fake_out / "Plates"
+    plates_dir.mkdir(parents=True, exist_ok=True)
+    (plates_dir / "Plates.sqlite").write_bytes(b"sqlite-placeholder")
+    (plates_dir / "sample.png").write_bytes(b"png-placeholder")
+
+    fake_cache = tmp_path / "cache"
+    fake_cache.mkdir(parents=True, exist_ok=True)
+
+    shared_dir = tmp_path / "shared_drive"
+    monkeypatch.setenv("CHARTDATA_EXPORT_DIR", str(shared_dir))
+    monkeypatch.setenv("CHARTDATA_EXPORT_LABEL", "FahmyCloud")
+
+    monkeypatch.setattr(web_app, "DEFAULT_OUTPUT_DIR", fake_out)
+    monkeypatch.setattr(web_app, "CACHE_DIR", fake_cache)
+
+    # Unauthenticated -> 401
+    assert client.post("/api/artifacts/sync-shared").status_code == 401
+
+    # Non-admin signed-in -> 403
+    assert _register_user(client, email="regular@example.com").status_code == 201
+    assert client.post("/api/artifacts/sync-shared").status_code == 403
+    client.post("/api/auth/logout")
+
+    # Admin signed-in -> 200 and files written to shared_dir
+    assert _register_user(client, email="adminpilot@example.com").status_code == 201
+    r_sync = client.post("/api/artifacts/sync-shared")
+    assert r_sync.status_code == 200
+    sync_data = r_sync.json()
+    assert sync_data["ok"] is True
+    assert sync_data["shared_export"]["synced"] is True
+    assert sync_data["shared_export"]["label"] == "FahmyCloud"
+    assert (shared_dir / "ChartData.zip").is_file()
+    assert (shared_dir / "cycle_info.txt").is_file()
+
+    r_art = client.get("/api/artifacts")
+    assert r_art.status_code == 200
+    art = r_art.json()
+    assert art["shared_export"]["enabled"] is True
+    assert art["shared_export"]["synced"] is True
+    assert art["shared_export"]["label"] == "FahmyCloud"
+    assert art["chartdata"]["zip_ready"] is True
+    assert art["chartdata"]["zip_size_bytes"] > 0
+
+
 def test_browsing_endpoints_responsive_while_pipeline_running(client: TestClient):
     with web_app._pipeline_lock:
         prev_running = web_app._pipeline_state["running"]

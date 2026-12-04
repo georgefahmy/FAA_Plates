@@ -17,6 +17,7 @@ import logging
 import multiprocessing
 import os
 import queue
+import shutil
 import sqlite3
 import threading
 import time
@@ -471,6 +472,7 @@ _dynon_dbs_cache: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
 _pipeline_lock = threading.Lock()
 _controller: Optional[PipelineController] = None
 _zip_build_lock = threading.Lock()
+_shared_sync_lock = threading.Lock()
 
 
 def _initial_pipeline_state() -> Dict[str, Any]:
@@ -631,6 +633,67 @@ def _serialize_chart(c) -> Dict[str, Any]:
     }
 
 
+def _get_chartdata_export_dir() -> Optional[Path]:
+    raw = os.environ.get("CHARTDATA_EXPORT_DIR", "").strip()
+    return Path(raw) if raw else None
+
+
+def _get_chartdata_export_label() -> str:
+    return os.environ.get("CHARTDATA_EXPORT_LABEL", "Shared Drive").strip() or "Shared Drive"
+
+
+def _sync_chartdata_to_shared_dir(
+    zip_path: Path,
+    cycle: str = "",
+    plate_count: int = 0,
+) -> Dict[str, Any]:
+    export_dir = _get_chartdata_export_dir()
+    if export_dir is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Shared export directory (CHARTDATA_EXPORT_DIR) is not configured.",
+        )
+
+    export_dir.mkdir(parents=True, exist_ok=True)
+    target_zip = export_dir / "ChartData.zip"
+    tmp_zip = export_dir / f"ChartData.{uuid.uuid4().hex}.tmp.zip"
+    label = _get_chartdata_export_label()
+
+    with _shared_sync_lock:
+        try:
+            # shutil.copyfile avoids metadata/chmod failures on exFAT USB drives
+            shutil.copyfile(str(zip_path), str(tmp_zip))
+            os.replace(str(tmp_zip), str(target_zip))
+        finally:
+            if tmp_zip.exists():
+                try:
+                    tmp_zip.unlink()
+                except Exception:
+                    pass
+
+        st = target_zip.stat()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        info_lines = [
+            f"Package: ChartData.zip",
+            f"Cycle: {cycle or 'Unknown'}",
+            f"Plates: {plate_count}",
+            f"SizeBytes: {st.st_size}",
+            f"SyncedUTC: {now_iso}",
+        ]
+        try:
+            (export_dir / "cycle_info.txt").write_text("\n".join(info_lines) + "\n", encoding="utf-8")
+        except Exception as exc:
+            logger.warning("Could not write cycle_info.txt in %s: %s", export_dir, exc)
+
+    return {
+        "synced": True,
+        "filename": "ChartData.zip",
+        "size_bytes": st.st_size,
+        "modified_iso": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+        "label": label,
+    }
+
+
 def _list_artifacts() -> Dict[str, Any]:
     duc_files: List[Dict[str, Any]] = []
     if DEFAULT_DYNON_NAV_DIR.is_dir():
@@ -651,12 +714,17 @@ def _list_artifacts() -> Dict[str, Any]:
                 )
 
     sqlite_path = DEFAULT_OUTPUT_DIR / "Plates" / "Plates.sqlite"
+    cached_zip = CACHE_DIR / "ChartData.zip"
+    zip_ready = False
+    zip_size_bytes = 0
     chartdata_info: Dict[str, Any] = {
         "available": False,
         "db_size_bytes": 0,
         "plate_count": 0,
         "modified_iso": None,
         "download_url": "/api/artifacts/chartdata.zip",
+        "zip_ready": False,
+        "zip_size_bytes": 0,
     }
     if sqlite_path.is_file():
         st = sqlite_path.stat()
@@ -670,18 +738,40 @@ def _list_artifacts() -> Dict[str, Any]:
             conn.close()
         except Exception:
             plate_count = 0
+        if cached_zip.is_file() and cached_zip.stat().st_mtime >= st.st_mtime:
+            zip_ready = True
+            zip_size_bytes = cached_zip.stat().st_size
         chartdata_info.update(
             {
                 "available": True,
                 "db_size_bytes": st.st_size,
                 "plate_count": plate_count,
                 "modified_iso": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).isoformat(),
+                "zip_ready": zip_ready,
+                "zip_size_bytes": zip_size_bytes,
             }
         )
+
+    export_dir = _get_chartdata_export_dir()
+    shared_zip = (export_dir / "ChartData.zip") if export_dir else None
+    shared_synced = bool(shared_zip and shared_zip.is_file())
+    shared_export = {
+        "enabled": export_dir is not None,
+        "label": _get_chartdata_export_label(),
+        "synced": shared_synced,
+        "filename": "ChartData.zip",
+        "size_bytes": shared_zip.stat().st_size if shared_synced else 0,
+        "modified_iso": (
+            datetime.fromtimestamp(shared_zip.stat().st_mtime, tz=timezone.utc).isoformat()
+            if shared_synced
+            else None
+        ),
+    }
 
     return {
         "duc_files": duc_files,
         "chartdata": chartdata_info,
+        "shared_export": shared_export,
         "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR),
     }
 
@@ -1940,7 +2030,7 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                     )
                     return
 
-                # Invalidate cached zip so next download rebuilds fresh package
+                # Invalidate cached zip, then pre-build fresh ChartData.zip and sync to shared drive if configured
                 cached_zip = CACHE_DIR / "ChartData.zip"
                 if cached_zip.is_file():
                     try:
@@ -1952,11 +2042,43 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
                 gen_summary["skipped_download"] = bool(dl_res.get("skipped", False))
                 gen_summary["pruned"] = dl_res.get("pruned", [])
                 gen_summary["workers"] = pi_workers
+                gen_summary["shared_synced"] = False
 
+                _update_pipeline_state(
+                    stage="packaging",
+                    status="Building ChartData.zip archive...",
+                    progress=0.98,
+                )
+                built_zip = _build_chartdata_zip_sync()
+
+                export_dir = _get_chartdata_export_dir()
+                if export_dir is not None:
+                    export_label = _get_chartdata_export_label()
+                    _update_pipeline_state(
+                        stage="syncing",
+                        status=f"Copying ChartData.zip to {export_label}...",
+                        progress=0.99,
+                    )
+                    try:
+                        _sync_chartdata_to_shared_dir(
+                            built_zip,
+                            cycle=req.edition.strip(),
+                            plate_count=int(gen_summary.get("total_charts", 0)),
+                        )
+                        gen_summary["shared_synced"] = True
+                    except Exception as sync_exc:
+                        logger.warning("Failed syncing ChartData.zip to %s: %s", export_label, sync_exc)
+                        gen_summary["shared_sync_error"] = str(sync_exc)
+
+                final_status = (
+                    f"Finished! ChartData.zip ready and synced to {_get_chartdata_export_label()}."
+                    if gen_summary["shared_synced"]
+                    else "Finished! ChartData package ready for download."
+                )
                 _update_pipeline_state(
                     running=False,
                     stage="complete",
-                    status="Finished! ChartData package ready for download.",
+                    status=final_status,
                     progress=1.0,
                     summary=gen_summary,
                 )
@@ -2180,6 +2302,41 @@ def _build_chartdata_zip_sync() -> Path:
                 except Exception:
                     pass
     return zip_path
+
+
+@app.post("/api/artifacts/sync-shared")
+async def api_sync_shared_export(
+    request: Request,
+    user: Dict[str, Any] = Depends(require_admin_auth),
+) -> Dict[str, Any]:
+    if _get_chartdata_export_dir() is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Shared export directory (CHARTDATA_EXPORT_DIR) is not configured.",
+        )
+    zip_path = await asyncio.to_thread(_build_chartdata_zip_sync)
+    artifacts = _list_artifacts()
+    b = get_browser()
+    cycle = b.cycle if b.is_available else ""
+    plate_count = int((artifacts.get("chartdata") or {}).get("plate_count", 0))
+    sync_res = await asyncio.to_thread(
+        _sync_chartdata_to_shared_dir,
+        zip_path,
+        cycle,
+        plate_count,
+    )
+    get_activity_logger(get_data_dir(BASE_DIR)).info(
+        "[SYNC] SHARED_EXPORT | IP: %s | User: %s | Label: %s | Bytes: %s",
+        _get_client_ip(request),
+        user["email"],
+        sync_res["label"],
+        sync_res["size_bytes"],
+    )
+    return {
+        "ok": True,
+        "shared_export": sync_res,
+        "artifacts": _list_artifacts(),
+    }
 
 
 @app.get("/api/artifacts/chartdata.zip")
