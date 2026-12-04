@@ -222,14 +222,26 @@ function updateDynamicActionControls() {
 function applyAdminControlState() {
   const banner = document.getElementById("admin-readonly-banner");
   const disabled = isWebMode && !isAdminUser;
+
+  if (isWebMode) {
+    const navTabs = document.getElementById("nav-tabs");
+    const tabDynon = document.getElementById("tab-btn-dynon");
+    const emptyDlBtn = document.getElementById("btn-empty-download-cycle");
+    const bgPill = document.getElementById("bg-task-pill");
+    if (navTabs) navTabs.classList.toggle("hidden", !isAdminUser);
+    if (tabDynon) tabDynon.classList.toggle("hidden", !isAdminUser);
+    if (emptyDlBtn) emptyDlBtn.classList.toggle("hidden", !isAdminUser);
+    if (!isAdminUser) {
+      if (bgPill) bgPill.classList.add("hidden");
+      stopPipelinePolling();
+      switchTab("viewer");
+    }
+  }
+
   if (banner) {
     banner.classList.toggle("hidden", !disabled);
     if (disabled) {
-      if (!isAuthenticatedUser) {
-        banner.innerHTML = '🔒 Server downloads and builds are restricted to administrators. Sign in to download existing packages or <button type="button" class="btn btn-secondary btn-sm" style="margin-left:8px;" onclick="openAuthModal(\'login\')">Sign In</button>';
-      } else {
-        banner.textContent = "🔒 Server downloads and builds are restricted to administrators. You can still browse all plates and download existing packages below.";
-      }
+      banner.textContent = "🔒 Dynon package generation and server cycle downloads are restricted to administrators.";
     }
   }
   if (disabled) {
@@ -295,15 +307,17 @@ function onAppInitialized(data) {
   }
 
   if (isWebMode) {
-    if (data.artifacts) {
-      lastArtifactsData = data.artifacts;
-      renderWebArtifacts(data.artifacts);
-    }
     updateAuthUI();
     applyAdminControlState();
-    if (data.pipeline && data.pipeline.running) {
-      showRunningProgressCard(data.pipeline);
-      startPipelinePolling();
+    if (isAdminUser) {
+      if (data.artifacts) {
+        lastArtifactsData = data.artifacts;
+        renderWebArtifacts(data.artifacts);
+      }
+      if (data.pipeline && data.pipeline.running) {
+        showRunningProgressCard(data.pipeline);
+        startPipelinePolling();
+      }
     }
   }
 }
@@ -312,6 +326,9 @@ function onAppInitialized(data) {
 // Tabs & Views
 // ==========================================================================
 function switchTab(tabName) {
+  if (tabName === "dynon" && isWebMode && !isAdminUser) {
+    tabName = "viewer";
+  }
   document.querySelectorAll(".tab-btn").forEach(btn => btn.classList.remove("active"));
   document.querySelectorAll(".app-view").forEach(view => view.classList.remove("active"));
 
@@ -1036,7 +1053,7 @@ function setPipelineActionButtonsEnabled(enabled) {
 }
 
 function updateBackgroundTaskPill(p) {
-  if (!isWebMode) return;
+  if (!isWebMode || !isAdminUser) return;
   const pill = document.getElementById("bg-task-pill");
   if (!pill || !p) return;
 
@@ -1368,7 +1385,7 @@ function updateAuthUI() {
     } else {
       authBtn.textContent = "Sign In";
       authBtn.className = "btn btn-primary btn-sm";
-      authBtn.title = "Sign in or create a free account to download plates and packages";
+      authBtn.title = "Sign in or create a free account to download enhanced plates";
     }
   }
 
@@ -1523,8 +1540,39 @@ function closeProfileModal() {
   if (modal) modal.classList.add("hidden");
 }
 
+async function refreshAdminDataAfterLogin() {
+  if (!isWebMode || !isAdminUser) return;
+  try {
+    const resp = await fetch("/api/init");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (data.chartdata_workers) {
+      serverChartdataWorkers = Number(data.chartdata_workers) || 2;
+    }
+    installedEditions = data.installed_editions || [];
+    installedDucNames = new Set(
+      ((data.artifacts && data.artifacts.duc_files) || []).map(d => d.name)
+    );
+    availableEditionsList = data.available_editions || [];
+    dynonNavList = data.dynon_databases || [];
+    refreshServerOptionBadges();
+    if (data.artifacts) {
+      lastArtifactsData = data.artifacts;
+      renderWebArtifacts(data.artifacts);
+    }
+    applyAdminControlState();
+    if (data.pipeline && data.pipeline.running) {
+      showRunningProgressCard(data.pipeline);
+      startPipelinePolling();
+    }
+  } catch (err) {
+    console.error("Failed to load admin data after login:", err);
+  }
+}
+
 async function handleSignOut() {
   closeUserMenu();
+  stopPipelinePolling();
   try {
     await fetch("/api/auth/logout", { method: "POST" });
   } catch (err) {
@@ -1532,6 +1580,7 @@ async function handleSignOut() {
   }
   isAuthenticatedUser = false;
   currentUser = null;
+  lastArtifactsData = null;
   try {
     const initResp = await fetch("/api/init");
     if (initResp.ok) {
@@ -1622,6 +1671,9 @@ function initAuthAndProfileUI() {
       closeAuthModal();
       updateAuthUI();
       applyAdminControlState();
+      if (isAdminUser) {
+        refreshAdminDataAfterLogin();
+      }
       showToast(`Signed in as ${currentUser?.displayName || currentUser?.email || email}`);
     } catch (err) {
       setMsgBox("auth-login-error", err.message || "Network error during sign in.");
@@ -1679,6 +1731,9 @@ function initAuthAndProfileUI() {
       closeAuthModal();
       updateAuthUI();
       applyAdminControlState();
+      if (isAdminUser) {
+        refreshAdminDataAfterLogin();
+      }
       showToast("Account created! Downloads are now enabled.");
     } catch (err) {
       setMsgBox("auth-reg-error", err.message || "Network error during registration.");
@@ -1768,9 +1823,11 @@ function initAuthAndProfileUI() {
       document.getElementById("profile-delete-pw").value = "";
       document.getElementById("profile-delete-confirm").value = "";
       closeProfileModal();
+      stopPipelinePolling();
       isAuthenticatedUser = false;
       currentUser = null;
       isAdminUser = false;
+      lastArtifactsData = null;
       updateAuthUI();
       applyAdminControlState();
       showToast("Your account has been permanently deleted.");

@@ -17,7 +17,7 @@
       <span id="cycle-badge" class="badge-cycle">Cycle --</span>
     </div>
 
-    <div class="nav-tabs">
+    <div id="nav-tabs" class="nav-tabs">
       <button id="tab-btn-viewer" class="tab-btn active" onclick="switchTab('viewer')">
         <span class="tab-icon">🗺️</span> Plate Enhancer
       </button>
@@ -38,7 +38,7 @@
         ⬇️ PDF
       </button>
       <div id="user-menu-wrap" class="user-menu-wrap web-only-field">
-        <button id="btn-auth-open" type="button" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="false" title="Sign in or create an account to download plates and ChartData packages">
+        <button id="btn-auth-open" type="button" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="false" title="Sign in or create a free account to download enhanced plates">
           Sign In
         </button>
         <div id="user-account-menu" class="user-menu hidden" role="menu">
@@ -148,7 +148,7 @@
             <h3>No FAA d-TPP Catalog Loaded Yet</h3>
             <p>Download the current 28-day FAA cycle onto the server or upload/drop any approach plate (.pdf, .png, .jpg) to enhance it.</p>
             <div class="empty-catalog-actions">
-              <button class="btn btn-primary" onclick="switchTab('dynon')">📥 Download FAA Cycle</button>
+              <button id="btn-empty-download-cycle" class="btn btn-primary" onclick="switchTab('dynon')">📥 Download FAA Cycle</button>
               <button class="btn btn-secondary" onclick="triggerUploadDialog()">📤 Upload a Plate</button>
             </div>
           </div>

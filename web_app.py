@@ -391,7 +391,17 @@ def require_auth(request: Request) -> Dict[str, Any]:
     if not user:
         raise HTTPException(
             status_code=401,
-            detail="Authentication required. Please sign in to download plates and packages.",
+            detail="Authentication required. Please sign in to download enhanced plates.",
+        )
+    return user
+
+
+def require_admin_auth(user: Dict[str, Any] = Depends(require_auth)) -> Dict[str, Any]:
+    email = str(user.get("email") or "").strip().lower()
+    if email not in _get_admin_emails():
+        raise HTTPException(
+            status_code=403,
+            detail="Admin privileges required to download Dynon packages.",
         )
     return user
 
@@ -1136,7 +1146,7 @@ async def api_init(request: Request) -> Dict[str, Any]:
             charts.sort(key=_chart_sort_key)
             default_charts = [_serialize_chart(c) for c in charts]
 
-    editions = await asyncio.to_thread(_get_cached_editions)
+    editions = await asyncio.to_thread(_get_cached_editions) if is_admin else []
     dynon_dbs: List[Dict[str, Any]] = []
 
     latest_xml = find_latest_dtpp_xml(DEFAULT_FAA_PDF_DIR) or DEFAULT_XML_PATH
@@ -1155,18 +1165,18 @@ async def api_init(request: Request) -> Dict[str, Any]:
         "from_edate": snap["from_edate"],
         "to_edate": snap["to_edate"],
         "total_airports": snap["total_airports"],
-        "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR),
+        "installed_editions": list_installed_editions(DEFAULT_FAA_PDF_DIR) if is_admin else [],
         "chartdata_workers": _get_chartdata_workers(),
-        "xml_path": str(b.xml_path) if b.xml_path else str(latest_xml),
-        "faa_dir": str(DEFAULT_FAA_PDF_DIR),
-        "output_dir": str(DEFAULT_OUTPUT_DIR),
-        "dynon_nav_dir": str(DEFAULT_DYNON_NAV_DIR),
+        "xml_path": str(b.xml_path) if (is_admin and b.xml_path) else (str(latest_xml) if is_admin else ""),
+        "faa_dir": str(DEFAULT_FAA_PDF_DIR) if is_admin else "",
+        "output_dir": str(DEFAULT_OUTPUT_DIR) if is_admin else "",
+        "dynon_nav_dir": str(DEFAULT_DYNON_NAV_DIR) if is_admin else "",
         "dynon_databases": dynon_dbs,
         "available_editions": editions,
         "default_airport": default_airport,
         "default_charts": default_charts,
-        "artifacts": _list_artifacts(),
-        "pipeline": _pipeline_snapshot(),
+        "artifacts": _list_artifacts() if is_admin else {},
+        "pipeline": _pipeline_snapshot() if is_admin else {"running": False, "stage": "idle"},
     }
 
 
@@ -1986,7 +1996,7 @@ def api_pipeline_start(req: PipelineStartRequest) -> Dict[str, Any]:
     return {"success": True, "pipeline": _pipeline_snapshot()}
 
 
-@app.get("/api/pipeline/status")
+@app.get("/api/pipeline/status", dependencies=[Depends(require_admin)])
 def api_pipeline_status() -> Dict[str, Any]:
     b = get_browser()
     state = _pipeline_snapshot()
@@ -2108,7 +2118,7 @@ def api_dynon_nav_download(req: DynonNavDownloadRequest) -> Dict[str, Any]:
     return {"success": True, "pipeline": _pipeline_snapshot()}
 
 
-@app.get("/api/artifacts")
+@app.get("/api/artifacts", dependencies=[Depends(require_admin)])
 def api_list_artifacts() -> Dict[str, Any]:
     return _list_artifacts()
 
@@ -2117,7 +2127,7 @@ def api_list_artifacts() -> Dict[str, Any]:
 def api_download_duc(
     filename: str,
     request: Request,
-    user: Dict[str, Any] = Depends(require_auth),
+    user: Dict[str, Any] = Depends(require_admin_auth),
 ) -> FileResponse:
     target = _validate_duc_target(filename)
     if not target.is_file():
@@ -2175,7 +2185,7 @@ def _build_chartdata_zip_sync() -> Path:
 @app.get("/api/artifacts/chartdata.zip")
 async def api_download_chartdata_zip(
     request: Request,
-    user: Dict[str, Any] = Depends(require_auth),
+    user: Dict[str, Any] = Depends(require_admin_auth),
 ) -> FileResponse:
     zip_path = await asyncio.to_thread(_build_chartdata_zip_sync)
     record_download(

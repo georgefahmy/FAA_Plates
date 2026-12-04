@@ -255,7 +255,8 @@ def test_auth_lifecycle_profile_password_feedback_and_delete(client: TestClient)
     assert r_login_after.status_code == 401
 
 
-def test_path_traversal_protection(client: TestClient):
+def test_path_traversal_protection(client: TestClient, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", "adminpilot@example.com")
     resp_render = client.post(
         "/api/render",
         json={"pdf_path": "/etc/passwd", "view_mode": "original"},
@@ -272,8 +273,13 @@ def test_path_traversal_protection(client: TestClient):
     resp_duc_anon = client.get("/api/artifacts/duc/secret.txt")
     assert resp_duc_anon.status_code == 401
 
-    # Authenticated path traversal attempts still return 400 / 404
-    assert _register_user(client, email="traversal@example.com").status_code == 201
+    # Non-admin user gets 403 on .duc path
+    assert _register_user(client, email="regular@example.com").status_code == 201
+    assert client.get("/api/artifacts/duc/secret.txt").status_code == 403
+    client.post("/api/auth/logout")
+
+    # Authenticated admin path traversal attempts still return 400 / 404
+    assert _register_user(client, email="adminpilot@example.com").status_code == 201
 
     resp_export = client.post(
         "/api/export",
@@ -350,7 +356,10 @@ def test_upload_preview_and_authenticated_export_png_and_pdf(client: TestClient)
     assert prof.json()["stats"]["downloadCount"] == 2
 
 
-def test_package_downloads_require_authentication(client: TestClient, tmp_path, monkeypatch):
+def test_package_downloads_require_admin_authentication(client: TestClient, tmp_path, monkeypatch):
+    monkeypatch.setenv("ENFORCE_ADMIN_AUTH", "true")
+    monkeypatch.setenv("ADMIN_EMAILS", "adminpilot@example.com")
+
     fake_out = tmp_path / "ChartData"
     plates_dir = fake_out / "Plates"
     plates_dir.mkdir(parents=True, exist_ok=True)
@@ -368,12 +377,35 @@ def test_package_downloads_require_authentication(client: TestClient, tmp_path, 
     monkeypatch.setattr(web_app, "DEFAULT_DYNON_NAV_DIR", fake_nav)
     monkeypatch.setattr(web_app, "CACHE_DIR", fake_cache)
 
-    # Unauthenticated blocked
+    # Unauthenticated blocked with 401
     assert client.get("/api/artifacts/chartdata.zip").status_code == 401
     assert client.get("/api/artifacts/duc/FAA_av2612.duc").status_code == 401
 
-    # Authenticated allowed & recorded
+    # Signed-in non-admin user blocked with 403 from Dynon packages & status, but can export single plate
     assert _register_user(client, email="pkguser@example.com").status_code == 201
+    assert client.get("/api/artifacts/chartdata.zip").status_code == 403
+    assert client.get("/api/artifacts/duc/FAA_av2612.duc").status_code == 403
+    assert client.get("/api/artifacts").status_code == 403
+    assert client.get("/api/pipeline/status").status_code == 403
+
+    sample_img = create_sample_faa_plate()
+    buf = io.BytesIO()
+    sample_img.save(buf, format="PNG")
+    up = client.post(
+        "/api/upload",
+        files={"file": ("single_plate.png", buf.getvalue(), "image/png")},
+        data={"view_mode": "original"},
+    )
+    assert up.status_code == 200
+    exp = client.post(
+        "/api/export",
+        json={"upload_id": up.json()["upload_id"], "format_type": "png"},
+    )
+    assert exp.status_code == 200
+    client.post("/api/auth/logout")
+
+    # Signed-in admin allowed & recorded
+    assert _register_user(client, email="adminpilot@example.com").status_code == 201
 
     r_zip = client.get("/api/artifacts/chartdata.zip")
     assert r_zip.status_code == 200
@@ -416,10 +448,15 @@ def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
         patch("web_app._get_cached_editions", return_value=[]),
         patch("web_app._get_cached_dynon_dbs", return_value=[]),
     ):
-        # 1. Missing CF header & no session -> non-admin, writes blocked with 403
+        # 1. Missing CF header & no session -> non-admin, init hides package metadata, writes & artifacts blocked with 403
         r_init_anon = client.get("/api/init")
         assert r_init_anon.status_code == 200
         assert r_init_anon.json()["is_admin"] is False
+        assert r_init_anon.json()["artifacts"] == {}
+        assert r_init_anon.json()["available_editions"] == []
+
+        assert client.get("/api/artifacts").status_code == 403
+        assert client.get("/api/pipeline/status").status_code == 403
 
         r_start_anon = client.post(
             "/api/pipeline/start",
@@ -436,14 +473,18 @@ def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
         )
         assert r_nav_anon.status_code == 403
 
-        # 2. Non-admin CF header -> reads/artifacts still 200, writes blocked with 403
+        # 2. Non-admin CF header -> init hides package metadata, artifacts/status/writes blocked with 403
         non_admin_hdr = {"Cf-Access-Authenticated-User-Email": "guestpilot@example.com"}
         r_init_user = client.get("/api/init", headers=non_admin_hdr)
         assert r_init_user.status_code == 200
         assert r_init_user.json()["is_admin"] is False
+        assert r_init_user.json()["artifacts"] == {}
 
         r_art_user = client.get("/api/artifacts", headers=non_admin_hdr)
-        assert r_art_user.status_code == 200
+        assert r_art_user.status_code == 403
+
+        r_status_user = client.get("/api/pipeline/status", headers=non_admin_hdr)
+        assert r_status_user.status_code == 403
 
         r_start_user = client.post(
             "/api/pipeline/start",
@@ -457,13 +498,20 @@ def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
         r_init_admin = client.get("/api/init", headers=admin_hdr)
         assert r_init_admin.status_code == 200
         assert r_init_admin.json()["is_admin"] is True
+        assert "chartdata" in r_init_admin.json()["artifacts"]
+
+        assert client.get("/api/artifacts", headers=admin_hdr).status_code == 200
+        assert client.get("/api/pipeline/status", headers=admin_hdr).status_code == 200
 
         r_pause_admin = client.post("/api/pipeline/pause", headers=admin_hdr)
         assert r_pause_admin.status_code == 200
 
-        # 4. Session-based non-admin -> 403 on admin endpoints
+        # 4. Session-based non-admin -> 403 on admin endpoints & package downloads
         assert _register_user(client, email="regular@example.com").status_code == 201
         assert client.get("/api/init").json()["is_admin"] is False
+        assert client.get("/api/init").json()["artifacts"] == {}
+        assert client.get("/api/artifacts").status_code == 403
+        assert client.get("/api/pipeline/status").status_code == 403
         assert client.post("/api/pipeline/pause").status_code == 403
         client.post("/api/auth/logout")
 
@@ -472,6 +520,9 @@ def test_admin_rbac_enforcement(client: TestClient, monkeypatch):
         assert r_reg_admin.status_code == 201
         assert r_reg_admin.json()["is_admin"] is True
         assert client.get("/api/init").json()["is_admin"] is True
+        assert "chartdata" in client.get("/api/init").json()["artifacts"]
+        assert client.get("/api/artifacts").status_code == 200
+        assert client.get("/api/pipeline/status").status_code == 200
         assert client.post("/api/pipeline/pause").status_code == 200
 
 
